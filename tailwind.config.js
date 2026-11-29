@@ -22,6 +22,13 @@ module.exports = {
         'danger-soft': '#FFF0F0',
         amber: '#B54708',
         'amber-soft': '#FFF4E5',
+        night: {
+          950: '#050A1C',
+          900: '#081230',
+          800: '#0A1A40',
+          700: '#0B2A5B',
+        },
+        glow: '#3B97FF',
       },
     },
   },

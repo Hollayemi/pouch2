@@ -1,22 +1,34 @@
-import { ArrowLeft, Clock3, Delete as DeleteIcon } from 'lucide-react-native';
+import * as Haptics from 'expo-haptics';
+import { Clock3, Delete as DeleteIcon, MailCheck } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
-import { Page } from '../components/ui';
+import { Pressable, Text, View, useWindowDimensions } from 'react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
+import { AuthShell } from '../components/glass/AuthShell';
+import { GradientButton } from '../components/glass/Buttons';
+import { GlassSurface } from '../components/glass/GlassSurface';
+import { Gradient } from '../components/glass/Gradient';
+import { gradients, night } from '../theme/colors';
 
 type OtpScreenProps = {
-  onBack: () => void;
+  onBack?: () => void;
   onVerified: () => void;
+  /** Where the code was sent. Falls back to generic wording when missing. */
+  contact?: string;
 };
 
-const keypadRows = [
-  ['1', '2', '3'],
-  ['4', '5', '6'],
-  ['7', '8', '9'],
-] as const;
+const CODE_LENGTH = 6;
+const RESEND_SECONDS = 55;
 
-export function OtpScreen({ onBack, onVerified }: OtpScreenProps) {
+const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'delete'] as const;
+
+const tick = () => {
+  Haptics.selectionAsync().catch(() => {});
+};
+
+export function OtpScreen({ onBack, onVerified, contact }: OtpScreenProps) {
+  const compact = useWindowDimensions().height < 700;
   const [digits, setDigits] = useState<string[]>([]);
-  const [seconds, setSeconds] = useState(55);
+  const [seconds, setSeconds] = useState(RESEND_SECONDS);
 
   useEffect(() => {
     if (!seconds) return;
@@ -24,85 +36,101 @@ export function OtpScreen({ onBack, onVerified }: OtpScreenProps) {
     return () => clearInterval(timer);
   }, [seconds]);
 
-  const addDigit = (digit: string) => {
-    setDigits((current) => current.length < 6 ? [...current, digit] : current);
+  const press = (key: (typeof KEYS)[number]) => {
+    if (key === '') return;
+    tick();
+    if (key === 'delete') setDigits((current) => current.slice(0, -1));
+    else setDigits((current) => (current.length < CODE_LENGTH ? [...current, key] : current));
   };
 
-  const removeDigit = () => {
-    setDigits((current) => current.slice(0, -1));
-  };
-
+  const complete = digits.length === CODE_LENGTH;
   const timerText = `00:${seconds.toString().padStart(2, '0')}`;
 
   return (
-    <Page>
-      <View className="flex-1 px-5">
-        <View className="h-16 flex-row items-center">
-          <Pressable accessibilityLabel="Go back" onPress={onBack} className="h-11 w-11 items-center justify-center rounded-full active:bg-[#EFF4FF]">
-            <ArrowLeft size={27} color="#000000" />
-          </Pressable>
-        </View>
+    <AuthShell onBack={onBack} scroll={false}>
+      <Animated.View entering={FadeInDown.delay(60).duration(550)} style={{ marginTop: compact ? 4 : 16 }}>
+        {!compact && (
+          <GlassSurface radius={20} className="mb-5 h-14 w-14 items-center justify-center">
+            <MailCheck size={26} color={night.mint} strokeWidth={2.2} />
+          </GlassSurface>
+        )}
+        <Text className="text-[34px] font-bold leading-[40px] tracking-tight text-white">Verify your email</Text>
+        <Text className="mt-2 text-base leading-6 text-white/65">
+          We sent a 6-digit code to <Text className="font-semibold text-white">{contact ?? 'your email'}</Text>
+        </Text>
+      </Animated.View>
 
-        <View className="mt-6 mb-8">
-          <Text className="text-[28px] font-bold leading-9 tracking-tight text-[#0B1C30]">Verify Email</Text>
-          <Text className="mt-2 text-sm leading-5 text-[#45464D]">
-            We sent a 6-digit code to <Text className="font-semibold text-[#0B1C30]">alex.vance@pouch.ng</Text>
-          </Text>
-        </View>
-
-        <View className="mb-6 flex-row justify-between gap-2">
-          {Array.from({ length: 6 }, (_, index) => {
-            const active = index === digits.length && digits.length < 6;
+      <Animated.View entering={FadeInDown.delay(160).duration(550)} style={{ marginTop: compact ? 20 : 32 }}>
+        <View className="flex-row justify-between gap-2">
+          {Array.from({ length: CODE_LENGTH }, (_, index) => {
+            const active = index === digits.length && !complete;
             return (
-              <View key={index} className={`h-14 max-w-12 flex-1 items-center justify-center rounded-lg border bg-white ${active ? 'border-2 border-[#0866CE]' : 'border-[#C6C6CD]'}`}>
-                <Text className="text-2xl font-bold text-[#0B1C30]">{digits[index] ?? ''}</Text>
+              <View
+                key={index}
+                className={`h-[60px] flex-1 items-center justify-center rounded-2xl border ${
+                  active ? 'border-[#6FFBBE]/70 bg-white/[0.12]' : digits[index] ? 'border-white/20 bg-white/[0.09]' : 'border-white/10 bg-white/[0.06]'
+                }`}
+              >
+                <Text className="text-[26px] font-bold text-white" style={{ fontVariant: ['tabular-nums'] }}>
+                  {digits[index] ?? ''}
+                </Text>
               </View>
             );
           })}
         </View>
 
-        <View className="mb-12 flex-row items-center justify-center gap-2">
-          <Clock3 size={17} color="#0058BE" />
+        <View className="mt-5 flex-row items-center justify-center gap-2">
+          <Clock3 size={16} color="rgba(255,255,255,0.5)" />
           {seconds ? (
-            <Text className="text-xs font-semibold text-[#45464D]">Resend code in <Text className="font-bold text-[#0058BE]">{timerText}</Text></Text>
+            <Text className="text-[14px] text-white/55">
+              Resend code in <Text className="font-semibold text-white">{timerText}</Text>
+            </Text>
           ) : (
-            <Pressable onPress={() => setSeconds(55)}>
-              <Text className="text-xs font-bold text-[#0058BE]">Resend code now</Text>
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={10}
+              onPress={() => {
+                setDigits([]);
+                setSeconds(RESEND_SECONDS);
+              }}
+              className="active:opacity-60"
+            >
+              <Text className="text-[14px] font-bold text-[#6FFBBE]">Resend code</Text>
             </Pressable>
           )}
         </View>
+      </Animated.View>
 
-        <Pressable
-          disabled={digits.length !== 6}
-          onPress={onVerified}
-          className={`h-14 items-center justify-center rounded-lg shadow ${digits.length === 6 ? 'bg-[#0866CE] active:opacity-80' : 'bg-[#0866CE]/50'}`}
-        >
-          <Text className="text-xl font-semibold text-white">Verify</Text>
-        </Pressable>
+      <View className="flex-1" />
 
-        <View className="flex-1" />
+      <Animated.View entering={FadeInDown.delay(260).duration(550)} style={{ gap: 14 }}>
+        <GradientButton label="Verify" onPress={onVerified} disabled={!complete} />
 
-        <View className="mb-6 gap-2">
-          {keypadRows.map((row) => (
-            <View key={row[0]} className="h-14 flex-row">
-              {row.map((digit) => (
-                <Pressable key={digit} onPress={() => addDigit(digit)} className="h-14 flex-1 items-center justify-center rounded-lg active:bg-[#E5EEFF]">
-                  <Text className="text-2xl text-[#0B1C30]">{digit}</Text>
+        {/* One glass panel holds the whole keypad; the keys themselves are light touch targets. */}
+        <GlassSurface radius={28} className="p-2">
+          {[0, 1, 2, 3].map((row) => (
+            <View key={row} className="flex-row">
+              {KEYS.slice(row * 3, row * 3 + 3).map((key, col) => (
+                <Pressable
+                  key={`${row}-${col}`}
+                  disabled={key === ''}
+                  accessibilityRole="button"
+                  accessibilityLabel={key === 'delete' ? 'Delete digit' : key || undefined}
+                  onPress={() => press(key)}
+                  className="flex-1 items-center justify-center rounded-2xl active:bg-white/10"
+                  style={{ height: compact ? 46 : 58 }}
+                >
+                  {key === 'delete' ? (
+                    <DeleteIcon size={24} color="rgba(255,255,255,0.85)" />
+                  ) : (
+                    <Text className="text-[26px] font-medium text-white">{key}</Text>
+                  )}
                 </Pressable>
               ))}
             </View>
           ))}
-          <View className="h-14 flex-row">
-            <View className="flex-1" />
-            <Pressable onPress={() => addDigit('0')} className="h-14 flex-1 items-center justify-center rounded-lg active:bg-[#E5EEFF]">
-              <Text className="text-2xl text-[#0B1C30]">0</Text>
-            </Pressable>
-            <Pressable accessibilityLabel="Delete digit" onPress={removeDigit} className="h-14 flex-1 items-center justify-center rounded-lg active:bg-[#E5EEFF]">
-              <DeleteIcon size={27} color="#0B1C30" />
-            </Pressable>
-          </View>
-        </View>
-      </View>
-    </Page>
+        </GlassSurface>
+      </Animated.View>
+    </AuthShell>
   );
 }

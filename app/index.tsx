@@ -1,4 +1,4 @@
-import { Redirect } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { OnboardingScreen } from '@/screens/OnboardingScreen';
@@ -6,6 +6,7 @@ import { hasCompletedOnboarding, markOnboardingCompleted } from '@/storage/onboa
 import { colors } from '@/theme/colors';
 
 export default function OnboardingRoute() {
+  const router = useRouter();
   const [completed, setCompleted] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -31,24 +32,26 @@ export default function OnboardingRoute() {
     };
   }, []);
 
-  const completeOnboarding = async () => {
+  const finish = async (mode: 'login' | 'signup') => {
     try {
       if (!__DEV__) await markOnboardingCompleted();
     } finally {
-      setCompleted(true);
+      // Push, so the back gesture returns to the last slide on first run.
+      router.push({ pathname: '/auth', params: { mode } });
     }
   };
 
   if (completed === null) {
     return (
-      <View className="flex-1 items-center justify-center gap-4 bg-canvas">
-        <Text className="text-3xl font-extrabold text-black">Pouch</Text>
-        <ActivityIndicator color={colors.blue} />
+      <View className="flex-1 items-center justify-center gap-4 bg-night-950">
+        <Text className="text-3xl font-extrabold text-white">Pouch</Text>
+        <ActivityIndicator color={colors.mint} />
       </View>
     );
   }
 
-  if (completed) return <Redirect href="/welcome" />;
+  // Returning users skip the slides and land straight on log in.
+  if (completed) return <Redirect href={{ pathname: '/auth', params: { mode: 'login' } }} />;
 
-  return <OnboardingScreen onDone={completeOnboarding} />;
+  return <OnboardingScreen onLogin={() => finish('login')} onSignUp={() => finish('signup')} />;
 }

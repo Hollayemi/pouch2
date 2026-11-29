@@ -13,5 +13,5 @@ export default function HomeRoute() {
     resetDraft();
     router.push('/pockets/create');
   };
-  return <HomeScreen pockets={pockets} walletBalanceKobo={walletBalanceKobo} kycVerified={isKycVerified} onKycRequired={() => router.navigate('/(tabs)/profile')} onNewPocket={createPocket} onOpenPocket={(id) => router.push({ pathname: '/pockets/[id]', params: { id } })} onActivity={() => router.navigate('/activity')} />;
+  return <HomeScreen pockets={pockets} walletBalanceKobo={walletBalanceKobo} kycVerified={isKycVerified} onKycRequired={() => router.navigate('/(tabs)/profile')} onNewPocket={createPocket} onOpenPocket={(id) => router.push({ pathname: '/pockets/[id]', params: { id } })} onActivity={() => router.navigate('/activity')} onManagePockets={() => router.navigate('/(tabs)/pockets')} />;
 }

@@ -56,5 +56,8 @@ export function formatReleaseDate(value: string) {
     left.getDate() === right.getDate();
 
   const day = sameDay(date, now) ? 'Today' : sameDay(date, tomorrow) ? 'Tomorrow' : date.toLocaleDateString('en-NG', { month: 'short', day: 'numeric' });
-  return `${day}, ${date.toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' })}`;
+  // Formatted by hand: Intl locale data differs between engines and sometimes drops AM/PM.
+  const hours = date.getHours();
+  const time = `${hours % 12 || 12}:${String(date.getMinutes()).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`;
+  return `${day}, ${time}`;
 }

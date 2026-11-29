@@ -1,74 +1,80 @@
-import { ArrowLeft, Info, LockKeyhole, Mail, RotateCcw } from 'lucide-react-native';
+import { CircleCheck, KeyRound, Mail } from 'lucide-react-native';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { Page } from '../components/ui';
+import { Pressable, Text, View } from 'react-native';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import { AuthShell } from '../components/glass/AuthShell';
+import { GradientButton } from '../components/glass/Buttons';
+import { GlassField } from '../components/glass/GlassField';
+import { GlassSurface } from '../components/glass/GlassSurface';
+import { night } from '../theme/colors';
 
 type ForgotPasswordScreenProps = {
   onBack: () => void;
 };
 
+const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value.trim());
+
 export function ForgotPasswordScreen({ onBack }: ForgotPasswordScreenProps) {
-  const [sent, setSent] = useState(false);
+  const [email, setEmail] = useState('');
+  const [sentTo, setSentTo] = useState<string | null>(null);
+
+  const valid = isEmail(email);
+  const send = () => {
+    if (valid) setSentTo(email.trim());
+  };
 
   return (
-    <Page>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1">
-        <View className="h-16 flex-row items-center px-5">
-          <Pressable accessibilityLabel="Back to login" onPress={onBack} className="h-11 w-11 items-center justify-center rounded-full active:bg-[#EFF4FF]">
-            <ArrowLeft size={27} color="#000000" />
-          </Pressable>
-        </View>
+    <AuthShell onBack={onBack}>
+      <Animated.View entering={FadeInDown.delay(60).duration(550)} style={{ marginTop: 16 }}>
+        <GlassSurface radius={22} className="mb-5 h-16 w-16 items-center justify-center">
+          <KeyRound size={28} color={night.mint} strokeWidth={2.2} />
+        </GlassSurface>
+        <Text className="text-[34px] font-bold leading-[40px] tracking-tight text-white">Reset password</Text>
+        <Text className="mt-2 text-base leading-6 text-white/65">Enter the email linked to your account and we will send you a reset link.</Text>
+      </Animated.View>
 
-        <ScrollView contentContainerClassName="flex-grow items-center px-5 pb-8 pt-12" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <View className="relative mb-8 h-20 w-20 items-center justify-center rounded-2xl bg-[#E5EEFF]">
-            <RotateCcw size={42} color="#0058BE" strokeWidth={2.5} />
-            <View className="absolute h-7 w-7 items-center justify-center rounded-full bg-[#E5EEFF]">
-              <LockKeyhole size={19} color="#0058BE" fill="#0058BE" />
+      <Animated.View entering={FadeInDown.delay(160).duration(550)} style={{ marginTop: 28 }}>
+        <GlassSurface radius={30} className="gap-5 p-5">
+          <GlassField
+            label="Email address"
+            icon={Mail}
+            value={email}
+            onChangeText={setEmail}
+            placeholder="you@email.com"
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="email"
+            textContentType="emailAddress"
+            keyboardType="email-address"
+            returnKeyType="send"
+            onSubmitEditing={send}
+          />
+          <GradientButton label={sentTo ? 'Resend link' : 'Send reset link'} onPress={send} disabled={!valid} />
+        </GlassSurface>
+      </Animated.View>
+
+      {sentTo ? (
+        <Animated.View entering={FadeIn.duration(400)} style={{ marginTop: 16 }}>
+          <GlassSurface radius={24} tint="rgba(111,251,190,0.10)" className="flex-row items-start gap-3.5 p-4">
+            <CircleCheck size={22} color={night.mint} strokeWidth={2.2} />
+            <View className="flex-1">
+              <Text className="text-[15px] font-semibold text-white">Check your inbox</Text>
+              <Text className="mt-1 text-[14px] leading-5 text-white/65">
+                We sent a reset link to <Text className="font-semibold text-white">{sentTo}</Text>. It can take a minute to arrive, so check spam too.
+              </Text>
             </View>
-          </View>
+          </GlassSurface>
+        </Animated.View>
+      ) : null}
 
-          <View className="mb-10 w-full items-center">
-            <Text className="text-center text-[28px] font-bold leading-9 tracking-tight text-[#0B1C30]">Reset Password</Text>
-            <Text className="mt-1 px-2 text-center text-sm leading-5 text-[#45464D]">Enter your email address to receive a reset link.</Text>
-          </View>
+      <View className="flex-1" />
 
-          <View className="w-full gap-2">
-            <Text className="ml-1 text-xs font-semibold leading-4 text-[#45464D]">Email Address</Text>
-            <View className="h-14 flex-row items-center rounded-lg border border-[#C6C6CD] bg-white px-4">
-              <Mail size={21} color="#76777D" />
-              <TextInput
-                placeholder="name@company.com"
-                placeholderTextColor="#76777D"
-                autoCapitalize="none"
-                keyboardType="email-address"
-                className="h-full flex-1 pl-4 text-base text-[#0B1C30]"
-              />
-            </View>
-          </View>
-
-          <Pressable onPress={() => setSent(true)} className="mt-6 h-14 w-full items-center justify-center rounded-lg bg-[#0866CE] shadow active:opacity-80">
-            <Text className="text-xl font-semibold text-white">{sent ? 'Resend Link' : 'Send Reset Link'}</Text>
-          </Pressable>
-
-          <View className={`mt-8 w-full flex-row items-start gap-4 rounded-xl border border-[#C6C6CD]/30 bg-[#EFF4FF] p-4 ${sent ? 'border-[#0058BE]/30' : ''}`}>
-            <Info size={22} color="#7C839B" />
-            <Text className="flex-1 text-sm leading-6 text-[#7C839B]">Check your inbox for the link to create a new password.</Text>
-          </View>
-
-          <View className="mt-12 flex-row items-center">
-            <Text className="text-sm text-[#45464D]">Remember your password? </Text>
-            <Pressable onPress={onBack} hitSlop={8}>
-              <Text className="text-sm font-semibold text-[#0058BE]">Back to Login</Text>
-            </Pressable>
-          </View>
-
-          <View className="mt-auto flex-row gap-5 pt-16">
-            <View className="h-2 w-2 rounded-full bg-[#C6C6CD]/50" />
-            <View className="h-2 w-2 rounded-full bg-[#C6C6CD]/50" />
-            <View className="h-2 w-2 rounded-full bg-[#C6C6CD]/50" />
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </Page>
+      <View className="flex-row items-center justify-center pt-10">
+        <Text className="text-[15px] text-white/65">Remember your password? </Text>
+        <Pressable accessibilityRole="button" onPress={onBack} hitSlop={10} className="active:opacity-60">
+          <Text className="text-[15px] font-bold text-[#6FFBBE]">Back to login</Text>
+        </Pressable>
+      </View>
+    </AuthShell>
   );
 }

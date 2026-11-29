@@ -12,10 +12,10 @@ export default function AuthRoute() {
   return (
     <AuthScreen
       initialMode={mode === 'signup' ? 'signup' : 'login'}
-      onBack={() => router.canGoBack() ? router.back() : router.replace('/welcome')}
+      onBack={router.canGoBack() ? () => router.back() : undefined}
       onDone={enterApp}
       onForgotPassword={() => router.push('/forgot-password')}
-      onSignUp={() => router.push({ pathname: '/otp', params: { purpose: 'signup' } })}
+      onSignUp={(contact) => router.push({ pathname: '/otp', params: { purpose: 'signup', contact } })}
     />
   );
 }
