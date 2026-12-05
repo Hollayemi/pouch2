@@ -8,8 +8,8 @@ import { LightAuthShell } from '@/components/home/LightAuthShell';
 
 type SignUpScreenProps = {
   onBack?: () => void;
-  /** Receives the email so the verification screen can show where the code went. */
-  onDone: (email: string) => void;
+  /** Receives the details so the account can be created once the email is verified. */
+  onDone: (details: { fullName: string; email: string; phone: string }) => void;
   showLogin: () => void;
 };
 
@@ -45,7 +45,7 @@ export function SignUpScreen({ onBack, onDone, showLogin }: SignUpScreenProps) {
   const phoneDigits = phone.replace(/\D/g, '');
   const valid = name.trim().length > 1 && isEmail(email) && phoneDigits.length >= 10 && score >= 1 && accepted;
   const submit = () => {
-    if (valid) onDone(email.trim());
+    if (valid) onDone({ fullName: name.trim(), email: email.trim(), phone: `+234 ${phoneDigits.replace(/^0/, '')}` });
   };
 
   return (

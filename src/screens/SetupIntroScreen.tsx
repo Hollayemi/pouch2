@@ -21,13 +21,13 @@ const STEPS = [
     cta: 'Continue',
   },
   {
-    title: 'Start with one pocket',
-    body: 'Make a pocket for something you pay for often, like daily transport. Set the days and the amount, and Pouch does the rest.',
+    title: 'Start with a Pouch',
+    body: 'Make a Pouch for something you pay for often, like daily transport. It needs no deposit and no schedule to begin with.',
     cta: 'Continue',
   },
   {
-    title: 'Add money, then relax',
-    body: 'Send money to your Pouch wallet by bank transfer. We hold it safely and credit you exactly on schedule.',
+    title: 'Deposit, then schedule',
+    body: 'Verify your identity, deposit any amount, then choose the days and time you want it sent to your bank account.',
     cta: 'Get started',
   },
 ] as const;

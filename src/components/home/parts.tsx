@@ -1,21 +1,20 @@
-import { Check, ChevronRight, Eye, EyeOff, Lock, Plus } from 'lucide-react-native';
-import { useEffect, type ReactNode } from 'react';
+import { ChevronRight, Eye, EyeOff, Lock, Plus } from 'lucide-react-native';
+import { useEffect } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
-import { night } from '../../theme/colors';
 import type { IconType } from '../../types';
 import { tap, usePressScale } from '../glass/Buttons';
 import { GlassSurface } from '../glass/GlassSurface';
 import { Gradient } from '../glass/Gradient';
-import { Breathe, Sheen } from '@/components/home/PouchCard';
+import { ProgressBar, StatusPill, tabular, type Tone } from '../kit/kit';
+import { Breathe, Sheen } from './PouchCard';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-const tabular = { fontVariant: ['tabular-nums' as const] };
 const MASK = '₦ ••••••';
 
-/** White surface used by every card on the page. The hairline and soft shadow keep it readable over the white fade. */
+/** White surface used by every card on the dashboard. The hairline and soft shadow keep it readable over the white fade. */
 export const card = {
   backgroundColor: '#FFFFFF',
   borderWidth: 1,
@@ -27,32 +26,18 @@ export const card = {
   elevation: 3,
 } as const;
 
-export function SectionTitle({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
-  return (
-    <View className="mt-1 flex-row items-center justify-between">
-      <Text className="text-[19px] font-bold tracking-tight text-night-950">{title}</Text>
-      {action ? (
-        <Pressable accessibilityRole="button" onPress={onAction} hitSlop={10} className="flex-row items-center gap-0.5 active:opacity-60">
-          <Text className="text-[14px] font-semibold text-[#0866CE]">{action}</Text>
-          <ChevronRight size={16} color="#0866CE" />
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
 /* ------------------------------ Balance hero ----------------------------- */
 
 type HeroBalanceCardProps = {
   balance: string;
-  protectedAmount: string;
+  caption: string;
   hidden: boolean;
   onToggleHidden: () => void;
   onAddMoney: () => void;
 };
 
 /** The one glass card on the page: soft diagonal bloom, a slow sheen, and a gentle breathing float. */
-export function HeroBalanceCard({ balance, protectedAmount, hidden, onToggleHidden, onAddMoney }: HeroBalanceCardProps) {
+export function HeroBalanceCard({ balance, caption, hidden, onToggleHidden, onAddMoney }: HeroBalanceCardProps) {
   const press = usePressScale(0.96);
   return (
     <Breathe amplitude={3} tilt={0}>
@@ -69,14 +54,8 @@ export function HeroBalanceCard({ balance, protectedAmount, hidden, onToggleHidd
 
         <View className="flex-row items-center justify-between">
           <View className="flex-row items-center gap-2">
-            <Text className="text-[17px] font-medium text-white/75">Your balance</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={hidden ? 'Show balance' : 'Hide balance'}
-              onPress={onToggleHidden}
-              hitSlop={10}
-              className="active:opacity-60"
-            >
+            <Text className="text-[16px] font-medium text-white/75">Held in Pouches</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={hidden ? 'Show balance' : 'Hide balance'} onPress={onToggleHidden} hitSlop={10} className="active:opacity-60">
               {hidden ? <EyeOff size={18} color="rgba(255,255,255,0.8)" /> : <Eye size={18} color="rgba(255,255,255,0.8)" />}
             </Pressable>
           </View>
@@ -105,7 +84,7 @@ export function HeroBalanceCard({ balance, protectedAmount, hidden, onToggleHidd
           <View className="mt-1 flex-row items-center gap-1.5">
             <Lock size={13} color="rgba(255,255,255,0.85)" strokeWidth={2.6} />
             <Text className="text-[13px] font-medium text-white/85" style={tabular}>
-              {hidden ? MASK : protectedAmount} protected
+              {hidden ? MASK : caption}
             </Text>
           </View>
         </View>
@@ -116,40 +95,28 @@ export function HeroBalanceCard({ balance, protectedAmount, hidden, onToggleHidd
 
 /* --------------------------------- Tiles --------------------------------- */
 
-type TileProps = {
-  icon: IconType;
-  label: string;
-  /** With a value the tile shows a figure. Without one it is an action tile with the label at the bottom. */
-  value?: string;
-  iconColor?: string;
-  onPress?: () => void;
-};
-
-export function Tile({ icon: Icon, label, value, iconColor = '#080D1C', onPress }: TileProps) {
+export function Tile({ icon: Icon, label, value, hint, iconColor = '#080D1C', onPress, hidden }: { icon: IconType; label: string; value: string; hint?: string; iconColor?: string; onPress?: () => void; hidden?: boolean }) {
   const press = usePressScale(0.97);
   return (
     <AnimatedPressable
       accessibilityRole="button"
-      accessibilityLabel={value ? `${label}, ${value}` : label}
+      accessibilityLabel={`${label}, ${value}`}
       onPress={() => {
         tap();
         onPress?.();
       }}
       onPressIn={press.onPressIn}
       onPressOut={press.onPressOut}
-      style={[press.style, card, { flex: 1, height: 112, borderRadius: 26, padding: 16, justifyContent: 'space-between' }]}
+      style={[press.style, card, { flex: 1, minHeight: 112, borderRadius: 26, padding: 16, justifyContent: 'space-between' }]}
     >
       <Icon size={24} color={iconColor} strokeWidth={2} />
-      {value ? (
-        <View>
-          <Text className="text-[13px] text-[#667085]">{label}</Text>
-          <Text className="mt-0.5 text-[20px] font-bold tracking-tight text-night-950" style={tabular}>
-            {value}
-          </Text>
-        </View>
-      ) : (
-        <Text className="text-[17px] font-semibold tracking-tight text-night-950">{label}</Text>
-      )}
+      <View>
+        <Text className="text-[13px] text-[#667085]">{label}</Text>
+        <Text className="mt-0.5 text-[20px] font-bold tracking-tight text-night-950" style={tabular}>
+          {hidden ? MASK : value}
+        </Text>
+        {hint ? <Text className="mt-0.5 text-[11.5px] text-[#8793A8]">{hint}</Text> : null}
+      </View>
     </AnimatedPressable>
   );
 }
@@ -170,28 +137,17 @@ function ProgressRing({ progress }: { progress: number }) {
   return (
     <Svg width={RING} height={RING} style={{ transform: [{ rotate: '-90deg' }] }}>
       <Circle cx={RING / 2} cy={RING / 2} r={RADIUS} stroke="#E8EEF9" strokeWidth={STROKE} fill="none" />
-      <AnimatedCircle
-        cx={RING / 2}
-        cy={RING / 2}
-        r={RADIUS}
-        stroke="#0866CE"
-        strokeWidth={STROKE}
-        strokeLinecap="round"
-        fill="none"
-        strokeDasharray={CIRC}
-        animatedProps={animatedProps}
-      />
+      <AnimatedCircle cx={RING / 2} cy={RING / 2} r={RADIUS} stroke="#0866CE" strokeWidth={STROKE} strokeLinecap="round" fill="none" strokeDasharray={CIRC} animatedProps={animatedProps} />
     </Svg>
   );
 }
 
-export function SetupCard({ done, total, onPress }: { done: number; total: number; onPress: () => void }) {
+export function SetupCard({ done, total, nextTitle, nextHint, onPress }: { done: number; total: number; nextTitle: string; nextHint: string; onPress: () => void }) {
   const press = usePressScale(0.98);
-  const finished = done >= total;
   return (
     <AnimatedPressable
       accessibilityRole="button"
-      accessibilityLabel={`Get set up, ${done} of ${total} complete`}
+      accessibilityLabel={`Get set up, ${done} of ${total} complete. Next: ${nextTitle}`}
       onPress={() => {
         tap();
         onPress();
@@ -200,19 +156,13 @@ export function SetupCard({ done, total, onPress }: { done: number; total: numbe
       onPressOut={press.onPressOut}
       style={[press.style, card, { borderRadius: 26, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }]}
     >
-      <View className="items-center justify-center">
-        <ProgressRing progress={total ? done / total : 0} />
-        {finished ? (
-          <View className="absolute">
-            <Check size={20} color="#0866CE" strokeWidth={3} />
-          </View>
-        ) : null}
-      </View>
+      <ProgressRing progress={total ? done / total : 0} />
       <View className="flex-1">
-        <Text className="text-[17px] font-semibold tracking-tight text-night-950">{finished ? 'You are all set' : 'Get set up'}</Text>
-        <Text className="mt-0.5 text-[14px] text-[#667085]">
-          {done} of {total} complete
+        <Text className="text-[12px] font-semibold uppercase tracking-[1.2px] text-[#8793A8]">
+          Get set up · {done} of {total}
         </Text>
+        <Text className="mt-0.5 text-[16px] font-semibold tracking-tight text-night-950">{nextTitle}</Text>
+        <Text className="text-[13px] text-[#667085]">{nextHint}</Text>
       </View>
       <ChevronRight size={20} color="#080D1C" />
     </AnimatedPressable>
@@ -221,7 +171,7 @@ export function SetupCard({ done, total, onPress }: { done: number; total: numbe
 
 /* ----------------------------- Next release ------------------------------ */
 
-export function NextReleaseCard({ amount, title, detail, onPress }: { amount?: string; title?: string; detail?: string; onPress?: () => void }) {
+export function NextReleaseCard({ amount, title, detail, status, onPress }: { amount?: string; title?: string; detail?: string; status?: { label: string; tone: Tone }; onPress?: () => void }) {
   const press = usePressScale(0.985);
   return (
     <AnimatedPressable
@@ -234,7 +184,7 @@ export function NextReleaseCard({ amount, title, detail, onPress }: { amount?: s
       }}
       onPressIn={press.onPressIn}
       onPressOut={press.onPressOut}
-      style={[press.style, card, { borderRadius: 26, padding: 20, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' }]}
+      style={[press.style, card, { borderRadius: 26, padding: 20, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }]}
     >
       {amount ? (
         <>
@@ -244,16 +194,17 @@ export function NextReleaseCard({ amount, title, detail, onPress }: { amount?: s
             </Text>
             <Text className="mt-0.5 text-[14px] text-[#667085]">Next release</Text>
           </View>
-          <View className="items-end pt-1">
+          <View className="items-end gap-1.5 pt-1">
             <Text className="text-[15px] font-semibold text-night-950">{title}</Text>
-            <Text className="mt-0.5 text-right text-[13px] leading-[18px] text-[#667085]">{detail}</Text>
+            <Text className="text-right text-[13px] leading-[18px] text-[#667085]">{detail}</Text>
+            {status ? <StatusPill label={status.label} tone={status.tone} /> : null}
           </View>
         </>
       ) : (
         <>
           <View>
             <Text className="text-[22px] font-bold tracking-tight text-night-950">No releases yet</Text>
-            <Text className="mt-0.5 text-[14px] text-[#667085]">Since you joined</Text>
+            <Text className="mt-0.5 text-[14px] text-[#667085]">Nothing scheduled</Text>
           </View>
           <Text className="max-w-[150px] pt-1 text-right text-[13px] leading-[18px] text-[#667085]">Your next release will be shown here</Text>
         </>
@@ -262,30 +213,37 @@ export function NextReleaseCard({ amount, title, detail, onPress }: { amount?: s
   );
 }
 
-/* ------------------------------ Activity list ---------------------------- */
+/* ----------------------------- Schedule card ----------------------------- */
 
-export function ActivityList({ children }: { children: ReactNode }) {
-  return <View style={[card, { borderRadius: 26, overflow: 'hidden' }]}>{children}</View>;
-}
-
-export function ActivityItem({ icon: Icon, title, time, amount, category, positive, last }: { icon: IconType; title: string; time: string; amount: string; category: string; positive?: boolean; last?: boolean }) {
+export function ScheduleCard({ title, amount, progress, summary, detail, onPress }: { title: string; amount: string; progress: number; summary: string; detail: string; onPress: () => void }) {
+  const press = usePressScale(0.985);
   return (
-    <View className={`min-h-[76px] flex-row items-center px-4 py-3 ${last ? '' : 'border-b border-[#EDF0F6]'}`}>
-      <View className="h-11 w-11 items-center justify-center rounded-full bg-[#F1F4FA]">
-        <Icon size={20} color={positive ? '#12A594' : night[950]} strokeWidth={2.1} />
-      </View>
-      <View className="ml-3 flex-1">
-        <Text className="text-[15px] font-semibold text-night-950" numberOfLines={1}>
-          {title}
-        </Text>
-        <Text className="mt-0.5 text-[12px] text-[#8793A8]">{time}</Text>
-      </View>
-      <View className="items-end">
-        <Text className={`text-[15px] font-semibold ${positive ? 'text-[#12A594]' : 'text-night-950'}`} style={tabular}>
+    <AnimatedPressable
+      accessibilityRole="button"
+      accessibilityLabel={`${title} schedule`}
+      onPress={() => {
+        tap();
+        onPress();
+      }}
+      onPressIn={press.onPressIn}
+      onPressOut={press.onPressOut}
+      style={[press.style, card, { borderRadius: 26, padding: 16, gap: 12 }]}
+    >
+      <View className="flex-row items-center justify-between">
+        <Text className="text-[16px] font-semibold tracking-tight text-night-950">{title}</Text>
+        <Text className="text-[16px] font-bold text-night-950" style={tabular}>
           {amount}
         </Text>
-        <Text className="mt-0.5 text-[12px] text-[#8793A8]">{category}</Text>
       </View>
-    </View>
+      <ProgressBar progress={progress} tone="success" />
+      <View className="flex-row items-center justify-between">
+        <Text className="text-[12.5px] text-[#667085]">{summary}</Text>
+        <Text className="text-[12.5px] text-[#667085]">{detail}</Text>
+      </View>
+    </AnimatedPressable>
   );
+}
+
+export function ListCard({ children }: { children: React.ReactNode }) {
+  return <View style={[card, { borderRadius: 26, overflow: 'hidden' }]}>{children}</View>;
 }

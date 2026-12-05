@@ -26,12 +26,12 @@ const SLIDES: Slide[] = [
   },
   {
     title: 'Paid out exactly when you choose',
-    body: 'Pick the days and the amounts. Pouch credits your wallet on time, every time, with nothing to remember.',
+    body: 'Pick the days, the time and the amount. Pouch sends each release to your bank account on schedule.',
     Visual: ScheduleVisual,
   },
   {
-    title: 'One pocket for\nevery need',
-    body: 'Daily transport, school feeding, rent or any occasion. Plan it once and stay covered.',
+    title: 'One Pouch for\nevery need',
+    body: 'Daily transport, school feeding, rent or any occasion. Deposit when you can, then plan your releases.',
     Visual: UseCasesVisual,
   },
 ];

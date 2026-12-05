@@ -208,19 +208,21 @@ export function BlackButton({ label, onPress, disabled, chevron = true, accessib
 }
 
 /** Secondary action on light surfaces. */
-export function OutlineButton({ label, onPress, icon: Icon }: { label: string; onPress: () => void; icon?: IconType }) {
+export function OutlineButton({ label, onPress, icon: Icon, disabled }: { label: string; onPress: () => void; icon?: IconType; disabled?: boolean }) {
   const press = usePressScale(0.98);
   return (
     <AnimatedPressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
       onPress={() => {
         tap();
         onPress();
       }}
       onPressIn={press.onPressIn}
       onPressOut={press.onPressOut}
-      style={[press.style, { height: 54, borderRadius: 20, borderWidth: 1, borderColor: '#DDE3EC', backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }]}
+      style={[press.style, { height: 54, borderRadius: 20, borderWidth: 1, borderColor: '#DDE3EC', backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, opacity: disabled ? 0.45 : 1 }]}
     >
       {Icon && <Icon size={20} color="#080D1C" strokeWidth={2.2} />}
       <Text className="text-base font-semibold tracking-tight text-night-950">{label}</Text>

@@ -7,8 +7,8 @@ type AuthScreenProps = {
   onBack?: () => void;
   onDone: () => void;
   onForgotPassword: () => void;
-  /** Called with the email once sign up details are valid. */
-  onSignUp: (email: string) => void;
+  /** Called with the details once sign up is valid. */
+  onSignUp: (details: { fullName: string; email: string; phone: string }) => void;
 };
 
 /** Hosts log in and sign up, which swap in place so the backdrop stays put. */

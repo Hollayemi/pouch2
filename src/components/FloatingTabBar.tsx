@@ -10,7 +10,7 @@ import { GlassSurface } from './glass/GlassSurface';
 
 const ICONS: Record<string, IconType> = {
   index: House,
-  pockets: WalletCards,
+  pouches: WalletCards,
   activity: Activity,
   profile: User,
 };
