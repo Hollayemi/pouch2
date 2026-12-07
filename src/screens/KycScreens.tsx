@@ -2,7 +2,10 @@ import { useRouter } from 'expo-router';
 import { CircleCheck, IdCard, Landmark, ScanFace, ShieldCheck } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { usePouchStore } from '../context/PouchStore';
+import { getErrorMessage } from '../redux/config/errors';
+import { useGetMeQuery } from '../redux/slices/usersApi';
+import { useListBankAccountsQuery } from '../redux/slices/bankApi';
+import { useSubmitKycMutation } from '../redux/slices/kycApi';
 import { BlackButton, OutlineButton } from '../components/glass/Buttons';
 import { GlassField } from '../components/glass/GlassField';
 import { Card, GlassHero, InfoNote, Segmented, Spinner, StatusPill } from '../components/kit/kit';
@@ -18,8 +21,9 @@ const STEPS = [
 /** FR-002: identity verification is required before any deposit. */
 export function KycIntroScreen() {
   const router = useRouter();
-  const { state } = usePouchStore();
-  const status = state.user?.kycStatus ?? 'not_started';
+  const user = useGetMeQuery().data?.data.user;
+  const accountCount = useListBankAccountsQuery().data?.data.accounts.length ?? 0;
+  const status = user?.kycStatus ?? 'not_started';
   const verified = status === 'verified';
 
   return (
@@ -35,21 +39,21 @@ export function KycIntroScreen() {
             </View>
             <StatusPill label={verified ? 'VERIFIED' : status === 'pending' ? 'IN PROGRESS' : status === 'rejected' ? 'NEEDS ATTENTION' : 'NOT STARTED'} tone={verified ? 'success' : status === 'rejected' ? 'danger' : 'neutral'} />
           </View>
-          <Text className="mt-4 text-[20px] font-bold tracking-tight text-white">{state.user?.fullName}</Text>
-          <Text className="mt-0.5 text-[13px] text-white/80">{state.user?.phone}</Text>
+          <Text className="mt-4 text-[20px] font-bold tracking-tight text-white">{user?.fullName}</Text>
+          <Text className="mt-0.5 text-[13px] text-white/80">{user?.phone}</Text>
         </GlassHero>
       }
       footer={
         verified ? (
-          <BlackButton label={state.bankAccounts.length ? 'Done' : 'Add a payout account'} onPress={() => (state.bankAccounts.length ? router.back() : router.replace('/bank/add'))} />
+          <BlackButton label={accountCount ? 'Done' : 'Add a payout account'} onPress={() => (accountCount ? router.back() : router.replace('/bank/add'))} />
         ) : (
           <BlackButton label={status === 'rejected' ? 'Try again' : 'Start verification'} onPress={() => router.push('/kyc/identity')} />
         )
       }
     >
-      {status === 'rejected' && state.user?.kycFailureReason ? <InfoNote tone="danger">{state.user.kycFailureReason}</InfoNote> : null}
+      {status === 'rejected' && user?.kycFailureReason ? <InfoNote tone="danger">{user.kycFailureReason}</InfoNote> : null}
       {verified ? (
-        <InfoNote tone="success">Your {state.user?.kycIdType ?? 'ID'} was confirmed. Verification only happens once.</InfoNote>
+        <InfoNote tone="success">Your {user?.kycIdType ?? 'ID'} was confirmed. Verification only happens once.</InfoNote>
       ) : (
         <Card padded={false}>
           {STEPS.map((step, index) => (
@@ -72,7 +76,8 @@ export function KycIntroScreen() {
 
 export function KycIdentityScreen() {
   const router = useRouter();
-  const { submitKyc, state } = usePouchStore();
+  const user = useGetMeQuery().data?.data.user;
+  const [submitKyc] = useSubmitKycMutation();
   const [idType, setIdType] = useState<'BVN' | 'NIN'>('BVN');
   const [idNumber, setIdNumber] = useState('');
   const [consent, setConsent] = useState(false);
@@ -83,10 +88,15 @@ export function KycIdentityScreen() {
 
   const submit = async () => {
     setPhase('verifying');
-    const result = await submitKyc({ idType, idNumber });
-    if (result.ok && result.value.verified) setPhase('verified');
-    else {
-      setReason(result.ok ? result.value.reason : result.error);
+    try {
+      const { data } = await submitKyc({ idType, idNumber }).unwrap();
+      if (data.verified) setPhase('verified');
+      else {
+        setReason(data.reason);
+        setPhase('rejected');
+      }
+    } catch (e) {
+      setReason(getErrorMessage(e));
       setPhase('rejected');
     }
   };
@@ -113,7 +123,7 @@ export function KycIdentityScreen() {
   return (
     <ScreenShell
       title={phase === 'verified' ? 'You are verified' : 'Your ID'}
-      subtitle={phase === 'verified' ? `Welcome, ${state.user?.fullName.split(' ')[0]}.` : 'Use the BVN or NIN that matches your name.'}
+      subtitle={phase === 'verified' ? `Welcome, ${user?.fullName.split(' ')[0]}.` : 'Use the BVN or NIN that matches your name.'}
       onBack={phase === 'verifying' ? undefined : () => router.back()}
       footer={footer}
     >

@@ -3,15 +3,14 @@ import { ArrowUpRight, Bell, Clock3, Lock, WalletCards } from 'lucide-react-nati
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import { usePouchStore } from '../context/PouchStore';
-import { mainBalances, totalBalances } from '../domain/ledger';
 import { formatLagosDateTime } from '../domain/lagos';
-import { allocationProgress, history, holderName, nextRelease, setupSteps, unreadCount } from '../domain/selectors';
+import { POLL_MS, useNow } from '../redux/hooks';
+import { useGetOverviewQuery } from '../redux/slices/overviewApi';
 import { GlassIconButton } from '../components/glass/Buttons';
 import { Gradient } from '../components/glass/Gradient';
 import { HeroBalanceCard, ListCard, NextReleaseCard, PouchNudgeCard, ScheduleCard, SetupCard, Tile } from '../components/home/parts';
 import { HistoryRow } from '../components/kit/HistoryRow';
-import { EmptyState, SectionTitle } from '../components/kit/kit';
+import { EmptyState, QueryGate, SectionTitle } from '../components/kit/kit';
 import { ScreenShell } from '../components/kit/ScreenShell';
 import { useFlows } from '../lib/flows';
 import { PAYOUT_STATUS } from '../lib/labels';
@@ -33,23 +32,29 @@ const enter = (index: number) => FadeInDown.delay(60 + index * 70).duration(520)
  */
 export function HomeScreen() {
   const router = useRouter();
-  const { state, now } = usePouchStore();
+  const now = useNow();
   const { startDeposit, startFunding, startSchedule } = useFlows();
   const [hidden, setHidden] = useState(false);
+  const { data, isLoading, error, refetch } = useGetOverviewQuery(undefined, { pollingInterval: POLL_MS });
+  const overview = data?.data;
 
-  const pouch = mainBalances(state);
-  const pockets = totalBalances(state);
-  const steps = setupSteps(state);
+  if (!overview) {
+    return (
+      <ScreenShell title="Home">
+        <QueryGate loading={isLoading} error={error} onRetry={refetch} />
+      </ScreenShell>
+    );
+  }
+
+  const { pouch, pockets, setup: steps, activeSchedules, recent } = overview;
   const doneCount = steps.filter((step) => step.done).length;
   const nextStep = steps.find((step) => !step.done);
-  const upcoming = nextRelease(state);
-  const upcomingAllocation = upcoming && state.allocations.find((a) => a.id === upcoming.allocationId);
-  const activeSchedules = state.allocations.filter((a) => a.status === 'ACTIVE' || a.status === 'EXCEPTION').slice(0, 3);
-  const recent = history(state).slice(0, 4);
-  const waiting = pouch.unscheduledKobo > 0 && state.pouches.length > 0 && nextStep?.key !== 'allocate';
+  const upcoming = overview.nextRelease;
+  const waiting = pouch.unscheduledKobo > 0 && overview.pocketCount > 0 && nextStep?.key !== 'allocate';
 
-  const [firstName] = (state.user?.fullName ?? 'there').split(' ');
-  const initials = (state.user?.fullName ?? 'P').split(' ').map((part) => part[0]).slice(0, 2).join('');
+  const fullName = overview.user.fullName;
+  const [firstName] = (fullName || 'there').split(' ');
+  const initials = (fullName || 'P').split(' ').map((part) => part[0]).slice(0, 2).join('');
 
   const runStep = () => {
     if (!nextStep) return;
@@ -72,7 +77,7 @@ export function HomeScreen() {
           </View>
           <View>
             <GlassIconButton icon={Bell} label="Notifications" onPress={() => router.push('/notifications')} />
-            {unreadCount(state) > 0 ? <View className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-[#FF6B6B]" /> : null}
+            {overview.unreadNotifications > 0 ? <View className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-[#FF6B6B]" /> : null}
           </View>
         </Animated.View>
       }
@@ -115,22 +120,21 @@ export function HomeScreen() {
       <Animated.View entering={enter(4)}>
         <NextReleaseCard
           amount={upcoming ? formatNaira(upcoming.amountKobo) : undefined}
-          title={upcoming ? holderName(state, upcoming.pouchId) : undefined}
+          title={upcoming?.pocketName}
           detail={upcoming ? formatLagosDateTime(Date.parse(upcoming.scheduledAt), now) : undefined}
           status={upcoming && upcoming.status !== 'SCHEDULED' ? PAYOUT_STATUS[upcoming.status] : undefined}
-          onPress={upcomingAllocation ? () => router.push({ pathname: '/allocations/[id]', params: { id: upcomingAllocation.id } }) : undefined}
+          onPress={upcoming ? () => router.push({ pathname: '/allocations/[id]', params: { id: upcoming.allocationId } }) : undefined}
         />
       </Animated.View>
 
       {activeSchedules.length > 0 ? (
         <Animated.View entering={enter(5)} style={{ gap: 12 }}>
           <SectionTitle title="Active schedules" action="Pockets" onAction={() => router.navigate('/(tabs)/pouches')} />
-          {activeSchedules.map((allocation) => {
-            const progress = allocationProgress(state, allocation.id);
+          {activeSchedules.map(({ allocation, pocketName, progress }) => {
             return (
               <ScheduleCard
                 key={allocation.id}
-                title={holderName(state, allocation.pouchId)}
+                title={pocketName}
                 amount={formatNaira(allocation.allocatedAmountKobo)}
                 progress={progress.totalKobo ? progress.sentKobo / progress.totalKobo : 0}
                 summary={`${progress.sentCount} of ${allocation.releaseCount} sent`}

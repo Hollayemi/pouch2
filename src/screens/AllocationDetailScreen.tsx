@@ -1,10 +1,10 @@
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Lock } from 'lucide-react-native';
 import { Pressable, Text, View } from 'react-native';
-import { usePouchStore } from '../context/PouchStore';
 import { formatKeyShort, formatLagosDateTime, formatLagosTime, formatTimeKey12 } from '../domain/lagos';
-import { allocationProgress } from '../domain/selectors';
-import { Card, GlassHero, InfoNote, KeyValue, ProgressBar, SectionTitle, StatusPill, tabular } from '../components/kit/kit';
+import { POLL_MS, useNow } from '../redux/hooks';
+import { useGetScheduleQuery } from '../redux/slices/schedulesApi';
+import { Card, GlassHero, InfoNote, KeyValue, ProgressBar, QueryGate, SectionTitle, StatusPill, tabular } from '../components/kit/kit';
 import { ScreenShell } from '../components/kit/ScreenShell';
 import { PAYOUT_STATUS, SCHEDULE_STATUS, frequencyLabel } from '../lib/labels';
 import { formatNaira } from '../utils/money';
@@ -13,20 +13,28 @@ import { formatNaira } from '../utils/money';
 export function AllocationDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { state, now } = usePouchStore();
-  const allocation = state.allocations.find((a) => a.id === id);
-  if (!allocation) return <Redirect href="/(tabs)" />;
+  const now = useNow();
+  const query = useGetScheduleQuery(id, { pollingInterval: POLL_MS });
+  const detail = query.data?.data;
+  const back = () => (router.canGoBack() ? router.back() : router.replace('/(tabs)'));
 
-  const pouch = state.pouches.find((p) => p.id === allocation.pouchId);
-  const bank = state.bankAccounts.find((b) => b.id === allocation.destinationAccountId);
-  const progress = allocationProgress(state, allocation.id);
+  if (!detail && (query.error as { status?: number } | undefined)?.status === 404) return <Redirect href="/(tabs)" />;
+  if (!detail) {
+    return (
+      <ScreenShell title="Schedule" onBack={back}>
+        <QueryGate loading={query.isLoading} error={query.error} onRetry={query.refetch} />
+      </ScreenShell>
+    );
+  }
+
+  const { allocation, progress, destination: bank, pocketName } = detail;
   const meta = SCHEDULE_STATUS[allocation.status];
 
   return (
     <ScreenShell
-      title={pouch?.name ?? 'Schedule'}
+      title={pocketName}
       subtitle="Schedule"
-      onBack={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
+      onBack={back}
       hero={
         <GlassHero>
           <View className="flex-row items-center justify-between">

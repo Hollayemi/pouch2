@@ -1,9 +1,10 @@
 import { useRouter } from 'expo-router';
 import { Bell, FileClock, KeyRound, Landmark, LogOut, ScanFace, ShieldCheck, Undo2 } from 'lucide-react-native';
 import { Alert, Pressable, Text, View } from 'react-native';
-import { usePouchStore } from '../context/PouchStore';
-import { ledgerImbalance } from '../domain/ledger';
-import { unreadCount } from '../domain/selectors';
+import { useSignOut } from '../redux/hooks';
+import { useAdvanceTimeMutation, useGetDevStateQuery, useResetDemoMutation, useReviewRefundMutation, useToggleFailNextPayoutMutation } from '../redux/slices/devApi';
+import { useListRefundsQuery } from '../redux/slices/refundsApi';
+import { useGetMeQuery } from '../redux/slices/usersApi';
 import { Card, GlassHero, InfoNote, ListRow, SectionTitle, StatusPill } from '../components/kit/kit';
 import { ScreenShell } from '../components/kit/ScreenShell';
 
@@ -11,11 +12,19 @@ const DAY = 86_400_000;
 
 export function ProfileScreen() {
   const router = useRouter();
-  const { state, signOut, dev } = usePouchStore();
-  const user = state.user;
+  const me = useGetMeQuery(undefined, { pollingInterval: 15_000 });
+  const signOut = useSignOut();
+  const devState = useGetDevStateQuery().data?.data;
+  const refunds = useListRefundsQuery(undefined, { skip: !__DEV__ }).data?.data.refunds ?? [];
+  const [advance] = useAdvanceTimeMutation();
+  const [toggleFail] = useToggleFailNextPayoutMutation();
+  const [reviewRefund] = useReviewRefundMutation();
+  const [resetDemo] = useResetDemoMutation();
+  const user = me.data?.data.user;
   const kyc = user?.kycStatus ?? 'not_started';
-  const unread = unreadCount(state);
-  const pendingRefund = state.refunds.find((r) => r.status === 'SUBMITTED' || r.status === 'UNDER_REVIEW');
+  const unread = me.data?.data.unreadNotifications ?? 0;
+  const pendingRefund = me.data?.data.hasRefundInReview;
+  const bankCount = me.data?.data.bankAccountCount ?? 0;
 
   const logout = () => {
     signOut();
@@ -44,7 +53,7 @@ export function ProfileScreen() {
         <SectionTitle title="Account" />
         <Card padded={false}>
           <ListRow icon={ShieldCheck} title="Identity verification" subtitle={kyc === 'verified' ? `${user?.kycIdType ?? 'ID'} confirmed` : 'Required before you can add money'} onPress={() => router.push('/kyc')} />
-          <ListRow icon={Landmark} title="Payout accounts" subtitle={`${state.bankAccounts.length} verified`} onPress={() => router.push('/bank')} />
+          <ListRow icon={Landmark} title="Payout accounts" subtitle={`${bankCount} verified`} onPress={() => router.push('/bank')} />
           <ListRow icon={Bell} title="Notifications" subtitle={unread ? `${unread} unread` : 'All caught up'} onPress={() => router.push('/notifications')} />
           <ListRow icon={Undo2} title="Refund requests" subtitle={pendingRefund ? 'One in review' : 'Exceptional refunds'} onPress={() => router.push('/refunds')} last />
         </Card>
@@ -68,10 +77,10 @@ export function ProfileScreen() {
         <View className="gap-2.5">
           <SectionTitle title="Developer tools" />
           <Card padded={false}>
-            <ListRow icon={FileClock} title="Advance time by 1 day" subtitle="Runs due releases through the worker" onPress={() => dev.advance(DAY)} />
-            <ListRow icon={FileClock} title={`Fail next payout: ${state.sim.failNextPayout ? 'ON' : 'off'}`} subtitle="Try the failure and retry path" onPress={dev.toggleFailNextPayout} />
-            <ListRow icon={FileClock} title="Review oldest refund" subtitle="Start review, then approve" onPress={() => { const r = [...state.refunds].reverse().find((x) => x.status === 'SUBMITTED' || x.status === 'UNDER_REVIEW'); if (r) dev.reviewRefund(r.id, r.status === 'SUBMITTED' ? 'start_review' : 'approve'); }} />
-            <ListRow icon={FileClock} title="Reset demo data" subtitle={`Ledger imbalance: ${ledgerImbalance(state)}`} onPress={dev.resetDemo} last />
+            <ListRow icon={FileClock} title="Advance time by 1 day" subtitle="Runs due releases through the worker" onPress={() => advance({ ms: DAY })} />
+            <ListRow icon={FileClock} title={`Fail next payout: ${devState?.failNextPayout ? 'ON' : 'off'}`} subtitle="Try the failure and retry path" onPress={() => toggleFail()} />
+            <ListRow icon={FileClock} title="Review oldest refund" subtitle="Start review, then approve" onPress={() => { const r = [...refunds].reverse().map((x) => x.refund).find((x) => x.status === 'SUBMITTED' || x.status === 'UNDER_REVIEW'); if (r) reviewRefund({ id: r.id, decision: r.status === 'SUBMITTED' ? 'start_review' : 'approve' }); }} />
+            <ListRow icon={FileClock} title="Reset demo data" subtitle={`Ledger imbalance: ${devState?.ledgerImbalance ?? 0}`} onPress={() => resetDemo()} last />
           </Card>
         </View>
       ) : null}

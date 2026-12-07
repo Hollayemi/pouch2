@@ -2,10 +2,12 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Plus } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { usePouchStore } from '../context/PouchStore';
-import { mainBalances, pouchBalances } from '../domain/ledger';
+import { getErrorMessage } from '../redux/config/errors';
+import { useGetOverviewQuery } from '../redux/slices/overviewApi';
+import { useFundPocketMutation } from '../redux/slices/pouchApi';
+import { useListPocketsQuery } from '../redux/slices/pocketsApi';
 import { BlackButton } from '../components/glass/Buttons';
-import { Card, Chip, EmptyState, GlassHero, InfoNote, KeyValue, MoneyInput, OptionCard, SectionTitle, tabular } from '../components/kit/kit';
+import { Card, Chip, EmptyState, GlassHero, InfoNote, KeyValue, MoneyInput, OptionCard, QueryGate, SectionTitle, tabular } from '../components/kit/kit';
 import { ScreenShell } from '../components/kit/ScreenShell';
 import { useFlows } from '../lib/flows';
 import { categoryIcon } from '../lib/labels';
@@ -18,29 +20,45 @@ import { formatNaira } from '../utils/money';
 export function FundPocketScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ pocketId?: string }>();
-  const { state, fundPocket } = usePouchStore();
   const { startDeposit } = useFlows();
-  const [pocketId, setPocketId] = useState(params.pocketId ?? (state.pouches.length === 1 ? state.pouches[0].id : ''));
+  const overviewQuery = useGetOverviewQuery();
+  const pocketsQuery = useListPocketsQuery();
+  const [fundPocket, { isLoading: submitting }] = useFundPocketMutation();
+  const pockets = pocketsQuery.data?.data.pockets;
+  const [picked, setPicked] = useState<string>();
   const [amount, setAmount] = useState('');
   const [error, setError] = useState<string>();
 
-  const available = mainBalances(state).unscheduledKobo;
+  if (!overviewQuery.data || !pockets) {
+    return (
+      <ScreenShell title="Allocate to a pocket" subtitle="Move money out of your Pouch" onBack={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/pouches'))}>
+        <QueryGate loading={overviewQuery.isLoading || pocketsQuery.isLoading} error={overviewQuery.error ?? pocketsQuery.error} onRetry={() => { overviewQuery.refetch(); pocketsQuery.refetch(); }} />
+      </ScreenShell>
+    );
+  }
+
+  const pocketId = picked ?? params.pocketId ?? (pockets.length === 1 ? pockets[0].pocket.id : '');
+  const available = overviewQuery.data.data.pouch.unscheduledKobo;
   const maxNaira = Math.floor(available / 100);
   const amountKobo = Number(amount || 0) * 100;
-  const pocket = state.pouches.find((p) => p.id === pocketId);
-  const pocketHeld = pocket ? pouchBalances(state, pocket.id).unscheduledKobo : 0;
+  const selected = pockets.find((p) => p.pocket.id === pocketId);
+  const pocket = selected?.pocket;
+  const pocketHeld = selected?.balances.unscheduledKobo ?? 0;
   const over = amountKobo > available;
   const pct = (fraction: number) => setAmount(String(Math.floor(maxNaira * fraction)));
 
-  const submit = () => {
-    if (!pocket) return;
-    const result = fundPocket({ pouchId: pocket.id, amountKobo });
-    if (!result.ok) return setError(result.error);
-    router.dismissTo({ pathname: '/pouches/[id]', params: { id: pocket.id } });
+  const submit = async () => {
+    if (!pocket || submitting) return;
+    try {
+      await fundPocket({ pocketId: pocket.id, amountKobo }).unwrap();
+      router.dismissTo({ pathname: '/pouches/[id]', params: { id: pocket.id } });
+    } catch (e) {
+      setError(getErrorMessage(e));
+    }
   };
 
   const empty = available <= 0;
-  const noPockets = state.pouches.length === 0;
+  const noPockets = pockets.length === 0;
 
   return (
     <ScreenShell
@@ -61,7 +79,7 @@ export function FundPocketScreen() {
         ) : empty ? (
           <BlackButton label="Add money to your Pouch" onPress={() => startDeposit()} />
         ) : (
-          <BlackButton label={amountKobo > 0 && pocket ? `Allocate ${formatNaira(amountKobo)} to ${pocket.name}` : 'Allocate'} disabled={!pocket || amountKobo <= 0 || over} onPress={submit} />
+          <BlackButton label={amountKobo > 0 && pocket ? `Allocate ${formatNaira(amountKobo)} to ${pocket.name}` : 'Allocate'} disabled={!pocket || amountKobo <= 0 || over || submitting} onPress={submit} />
         )
       }
     >
@@ -73,10 +91,9 @@ export function FundPocketScreen() {
         <>
           <View className="gap-2.5">
             <SectionTitle title="Which pocket?" />
-            {state.pouches.map((p) => {
-              const held = pouchBalances(state, p.id).unscheduledKobo;
-              return <OptionCard key={p.id} icon={categoryIcon(p.category)} title={p.name} description={`${formatNaira(held)} in this pocket`} selected={pocketId === p.id} onPress={() => { setPocketId(p.id); setError(undefined); }} />;
-            })}
+            {pockets.map(({ pocket: p, balances }) => (
+              <OptionCard key={p.id} icon={categoryIcon(p.category)} title={p.name} description={`${formatNaira(balances.unscheduledKobo)} in this pocket`} selected={pocketId === p.id} onPress={() => { setPicked(p.id); setError(undefined); }} />
+            ))}
             <Pressable accessibilityRole="button" onPress={() => router.push('/pouches/create')} hitSlop={8} className="flex-row items-center gap-2 px-1 py-1 active:opacity-60">
               <Plus size={17} color="#0866CE" strokeWidth={2.6} />
               <Text className="text-[14px] font-semibold text-[#0866CE]">Create a new pocket</Text>

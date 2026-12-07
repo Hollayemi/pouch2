@@ -1,11 +1,11 @@
 import { useRouter } from 'expo-router';
 import { ArrowRightLeft, Plus } from 'lucide-react-native';
 import { Pressable, Text, View } from 'react-native';
-import { usePouchStore } from '../context/PouchStore';
-import { mainBalances, pouchBalances, totalBalances } from '../domain/ledger';
-import { pouchBalanceState } from '../domain/selectors';
+import { POLL_MS } from '../redux/hooks';
+import { useGetOverviewQuery } from '../redux/slices/overviewApi';
+import { useListPocketsQuery } from '../redux/slices/pocketsApi';
 import { BlackButton } from '../components/glass/Buttons';
-import { EmptyState, GlassHero, HeroActions, SectionTitle, tabular } from '../components/kit/kit';
+import { EmptyState, GlassHero, HeroActions, QueryGate, SectionTitle, tabular } from '../components/kit/kit';
 import { PouchSummaryCard } from '../components/kit/PouchSummaryCard';
 import { ScreenShell } from '../components/kit/ScreenShell';
 import { useFlows } from '../lib/flows';
@@ -14,11 +14,23 @@ import { formatNaira } from '../utils/money';
 /** The Pouch and its pockets. Money goes in the Pouch first, then out to a pocket. */
 export function PouchesScreen() {
   const router = useRouter();
-  const { state } = usePouchStore();
   const { startDeposit, startFunding } = useFlows();
-  const pouch = mainBalances(state);
-  const pockets = totalBalances(state);
-  const activeSchedules = state.allocations.filter((a) => a.status === 'ACTIVE' || a.status === 'EXCEPTION').length;
+  const overviewQuery = useGetOverviewQuery(undefined, { pollingInterval: POLL_MS });
+  const pocketsQuery = useListPocketsQuery(undefined, { pollingInterval: POLL_MS });
+  const overview = overviewQuery.data?.data;
+  const list = pocketsQuery.data?.data.pockets;
+
+  if (!overview || !list) {
+    const failed = overviewQuery.error ?? pocketsQuery.error;
+    return (
+      <ScreenShell title="Your Pouch" subtitle="Add money here, then allocate it to pockets.">
+        <QueryGate loading={overviewQuery.isLoading || pocketsQuery.isLoading} error={failed} onRetry={() => { overviewQuery.refetch(); pocketsQuery.refetch(); }} />
+      </ScreenShell>
+    );
+  }
+
+  const { pouch, pockets } = overview;
+  const activeSchedules = overview.activeScheduleCount;
 
   return (
     <ScreenShell
@@ -31,7 +43,7 @@ export function PouchesScreen() {
             {formatNaira(pouch.unscheduledKobo)}
           </Text>
           <Text className="mt-1 text-[13px] text-white/85">
-            {formatNaira(pockets.confirmedHeldKobo)} in {state.pouches.length} {state.pouches.length === 1 ? 'pocket' : 'pockets'} · {activeSchedules} active {activeSchedules === 1 ? 'schedule' : 'schedules'}
+            {formatNaira(pockets.confirmedHeldKobo)} in {list.length} {list.length === 1 ? 'pocket' : 'pockets'} · {activeSchedules} active {activeSchedules === 1 ? 'schedule' : 'schedules'}
           </Text>
           <HeroActions
             actions={[
@@ -43,7 +55,7 @@ export function PouchesScreen() {
       }
     >
       <SectionTitle title="Pockets" />
-      {state.pouches.length === 0 ? (
+      {list.length === 0 ? (
         <EmptyState
           doodle="moneyBag"
           title="Create your first pocket"
@@ -52,13 +64,13 @@ export function PouchesScreen() {
         />
       ) : (
         <>
-          {state.pouches.map((pocket) => (
+          {list.map(({ pocket, balances, state }) => (
             <PouchSummaryCard
               key={pocket.id}
               name={pocket.name}
               category={pocket.category}
-              balances={pouchBalances(state, pocket.id)}
-              balanceState={pouchBalanceState(state, pocket.id)}
+              balances={balances}
+              balanceState={state}
               onPress={() => router.push({ pathname: '/pouches/[id]', params: { id: pocket.id } })}
             />
           ))}

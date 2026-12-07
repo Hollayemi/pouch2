@@ -5,6 +5,7 @@ import { X } from 'lucide-react-native';
 import type { IconType } from '../../types';
 import { GlassSurface } from '../glass/GlassSurface';
 import { Breathe, Sheen } from '../home/PouchCard';
+import { getErrorMessage } from '../../redux/config/errors';
 import { Doodle, type DoodleName } from './Doodle';
 
 export const tabular = { fontVariant: ['tabular-nums' as const] };
@@ -175,6 +176,26 @@ export function Spinner({ label }: { label?: string }) {
       <ActivityIndicator color="#0866CE" />
       {label ? <Text className="text-[14px] text-[#667085]">{label}</Text> : null}
     </View>
+  );
+}
+
+/**
+ * What a screen shows while its data is loading, or when the request failed.
+ * Pass the query's `isLoading` and `error`; `onRetry` is usually the query's `refetch`.
+ */
+export function QueryGate({ loading, error, onRetry, label = 'Loading…' }: { loading: boolean; error?: unknown; onRetry?: () => void; label?: string }) {
+  if (loading || !error) return <Spinner label={label} />;
+  return (
+    <EmptyState
+      icon={TriangleAlert}
+      title="Couldn't load this"
+      body={getErrorMessage(error)}
+      action={onRetry ? (
+        <Pressable accessibilityRole="button" onPress={onRetry} className="rounded-full bg-night-950 px-5 py-2.5 active:opacity-80">
+          <Text className="text-[14px] font-semibold text-white">Try again</Text>
+        </Pressable>
+      ) : undefined}
+    />
   );
 }
 

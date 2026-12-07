@@ -1,20 +1,23 @@
 import { useRouter } from 'expo-router';
 import { CircleCheck, CreditCard, Landmark, ShieldAlert } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import { usePouchStore } from '../context/PouchStore';
-import { namesMatch } from '../domain/engine';
-import { mockProvider, type Bank } from '../domain/providers';
+import type { Bank } from '../domain/providers';
+import { getErrorMessage } from '../redux/config/errors';
+import { useAddBankAccountMutation, useListBankAccountsQuery, useResolveAccountMutation } from '../redux/slices/bankApi';
+import { useGetMeQuery } from '../redux/slices/usersApi';
 import { BlackButton } from '../components/glass/Buttons';
 import { GlassField } from '../components/glass/GlassField';
 import { BankField } from '../components/kit/pickers';
-import { Card, EmptyState, InfoNote, ListRow, Spinner, StatusPill } from '../components/kit/kit';
+import { Card, EmptyState, InfoNote, ListRow, QueryGate, Spinner, StatusPill } from '../components/kit/kit';
 import { ScreenShell } from '../components/kit/ScreenShell';
 
 /** FR-014: payout destinations. Only verified accounts in the user's own name can receive releases. */
 export function BankListScreen() {
   const router = useRouter();
-  const { state, isKycVerified } = usePouchStore();
+  const isKycVerified = useGetMeQuery().data?.data.user.kycStatus === 'verified';
+  const { data, isLoading, error, refetch } = useListBankAccountsQuery();
+  const accounts = data?.data.accounts;
 
   return (
     <ScreenShell
@@ -24,12 +27,14 @@ export function BankListScreen() {
       footer={<BlackButton label="Add payout account" chevron={false} onPress={() => router.push(isKycVerified ? '/bank/add' : '/kyc')} />}
     >
       {!isKycVerified ? <InfoNote tone="warn">Verify your identity first. Payout accounts must match your verified name.</InfoNote> : null}
-      {state.bankAccounts.length === 0 ? (
+      {!accounts ? (
+        <QueryGate loading={isLoading} error={error} onRetry={refetch} />
+      ) : accounts.length === 0 ? (
         <EmptyState icon={Landmark} title="No payout account yet" body="Add the bank account in your name where scheduled releases should be sent." />
       ) : (
         <Card padded={false}>
-          {state.bankAccounts.map((account, index) => (
-            <ListRow key={account.id} icon={Landmark} title={`${account.bankName} •••• ${account.accountNumber.slice(-4)}`} subtitle={account.accountName} right={<StatusPill label="VERIFIED" tone="success" />} last={index === state.bankAccounts.length - 1} />
+          {accounts.map((account, index) => (
+            <ListRow key={account.id} icon={Landmark} title={`${account.bankName} •••• ${account.accountNumber.slice(-4)}`} subtitle={account.accountName} right={<StatusPill label="VERIFIED" tone="success" />} last={index === accounts.length - 1} />
           ))}
         </Card>
       )}
@@ -40,34 +45,41 @@ export function BankListScreen() {
 
 export function BankAddScreen() {
   const router = useRouter();
-  const { state, addBankAccount } = usePouchStore();
+  const fullName = useGetMeQuery().data?.data.user.fullName ?? '';
+  const [resolveAccount, { isLoading: resolving }] = useResolveAccountMutation();
+  const [addAccount, { isLoading: adding }] = useAddBankAccountMutation();
   const [bank, setBank] = useState<Bank | null>(null);
   const [number, setNumber] = useState('');
-  const [resolving, setResolving] = useState(false);
   const [resolved, setResolved] = useState<{ name: string; match: boolean } | null>(null);
   const [error, setError] = useState<string>();
-  const request = useRef(0);
-  const fullName = state.user?.fullName ?? '';
 
   // Look the account up as soon as there is a bank and 10 digits. Ignore answers that arrive late.
   useEffect(() => {
     setResolved(null);
     setError(undefined);
     if (!bank || number.length !== 10) return;
-    const id = ++request.current;
-    setResolving(true);
-    mockProvider.resolveAccount({ accountNumber: number, fullName }).then(({ accountName }) => {
-      if (id !== request.current) return;
-      setResolved({ name: accountName, match: namesMatch(accountName, fullName) });
-      setResolving(false);
-    });
-  }, [bank, number, fullName]);
+    let current = true;
+    resolveAccount({ bankCode: bank.code, accountNumber: number })
+      .unwrap()
+      .then(({ data }) => {
+        if (current) setResolved({ name: data.accountName, match: data.matchesProfile });
+      })
+      .catch((e) => {
+        if (current) setError(getErrorMessage(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [bank, number, resolveAccount]);
 
-  const submit = () => {
-    if (!bank || !resolved) return;
-    const result = addBankAccount({ bankName: bank.name, bankCode: bank.code, accountNumber: number, accountName: resolved.name });
-    if (!result.ok) return setError(result.error);
-    router.back();
+  const submit = async () => {
+    if (!bank || !resolved || adding) return;
+    try {
+      await addAccount({ bankName: bank.name, bankCode: bank.code, accountNumber: number, accountName: resolved.name }).unwrap();
+      router.back();
+    } catch (e) {
+      setError(getErrorMessage(e));
+    }
   };
 
   return (
@@ -75,7 +87,7 @@ export function BankAddScreen() {
       title="Add payout account"
       subtitle="Releases can only go to an account in your own name."
       onBack={() => router.back()}
-      footer={<BlackButton label="Add account" disabled={!resolved?.match} onPress={submit} />}
+      footer={<BlackButton label="Add account" disabled={!resolved?.match || adding} onPress={submit} />}
     >
       <BankField label="Bank" value={bank} onChange={setBank} />
       <GlassField tone="light" label="Account number" icon={CreditCard} value={number} onChangeText={(text) => setNumber(text.replace(/\D/g, '').slice(0, 10))} placeholder="10 digits" keyboardType="number-pad" />

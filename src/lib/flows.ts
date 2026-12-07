@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
 import { ACTIVATION_FEE_KOBO } from '../domain/config';
-import { pouchBalances } from '../domain/ledger';
-import { usePouchStore } from '../context/PouchStore';
+import { useGetOverviewQuery } from '../redux/slices/overviewApi';
+import { useListPocketsQuery } from '../redux/slices/pocketsApi';
 
 /**
  * Entry points into the money flows, with the gates applied in one place. Money moves in one direction:
@@ -9,7 +9,11 @@ import { usePouchStore } from '../context/PouchStore';
  */
 export function useFlows() {
   const router = useRouter();
-  const { state, isKycVerified } = usePouchStore();
+  // Both are cached by the screens that show them, so reading them here costs no extra request.
+  const overview = useGetOverviewQuery().data?.data;
+  const pockets = useListPocketsQuery().data?.data.pockets ?? [];
+  const isKycVerified = overview?.user.kycStatus === 'verified';
+  const hasVerifiedBank = overview?.hasVerifiedBank ?? false;
 
   /** Add money to the Pouch. Deposits never name a pocket. */
   const startDeposit = () => {
@@ -20,16 +24,16 @@ export function useFlows() {
   /** Allocate money from the Pouch to a pocket. Needs a pocket to receive it. */
   const startFunding = (pocketId?: string) => {
     if (!isKycVerified) return router.push('/kyc');
-    if (state.pouches.length === 0) return router.push('/pouches/create');
+    if (pockets.length === 0) return router.push('/pouches/create');
     return router.push(pocketId ? { pathname: '/fund-pocket', params: { pocketId } } : '/fund-pocket');
   };
 
   /** Schedule a pocket's money to be released to the bank. */
   const startSchedule = (pocketId?: string) => {
     if (!isKycVerified) return router.push('/kyc');
-    if (!state.bankAccounts.some((b) => b.verificationStatus === 'verified')) return router.push('/bank/add');
-    if (state.pouches.length === 0) return router.push('/pouches/create');
-    const fundable = state.pouches.filter((p) => pouchBalances(state, p.id).unscheduledKobo > ACTIVATION_FEE_KOBO);
+    if (!hasVerifiedBank) return router.push('/bank/add');
+    if (pockets.length === 0) return router.push('/pouches/create');
+    const fundable = pockets.filter((p) => p.balances.unscheduledKobo > ACTIVATION_FEE_KOBO).map((p) => p.pocket);
     const target = pocketId ?? (fundable.length === 1 ? fundable[0].id : undefined);
     if (target) return router.push({ pathname: '/pouches/[id]/allocate', params: { id: target } });
     return router.push('/pick-pouch');

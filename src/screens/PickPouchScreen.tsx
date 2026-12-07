@@ -1,10 +1,9 @@
 import { useRouter } from 'expo-router';
 import { ChevronRight, Plus } from 'lucide-react-native';
 import { Pressable, Text, View } from 'react-native';
-import { usePouchStore } from '../context/PouchStore';
 import { ACTIVATION_FEE_KOBO } from '../domain/config';
-import { pouchBalances } from '../domain/ledger';
-import { Card, EmptyState, ListRow } from '../components/kit/kit';
+import { useListPocketsQuery } from '../redux/slices/pocketsApi';
+import { Card, EmptyState, ListRow, QueryGate } from '../components/kit/kit';
 import { ScreenShell } from '../components/kit/ScreenShell';
 import { categoryIcon } from '../lib/labels';
 import { formatNaira } from '../utils/money';
@@ -12,16 +11,18 @@ import { formatNaira } from '../utils/money';
 /** Choose which pocket to schedule releases from. Deposits are not routed here: they always go to the Pouch. */
 export function PickPouchScreen() {
   const router = useRouter();
-  const { state } = usePouchStore();
+  const { data, isLoading, error, refetch } = useListPocketsQuery();
+  const pockets = data?.data.pockets;
 
   return (
     <ScreenShell title="Schedule from…" subtitle="Choose the pocket whose money you want to schedule." onBack={() => router.back()}>
-      {state.pouches.length === 0 ? (
+      {!pockets ? (
+        <QueryGate loading={isLoading} error={error} onRetry={refetch} />
+      ) : pockets.length === 0 ? (
         <EmptyState doodle="moneyBag" title="No pockets yet" body="Create a pocket and allocate money to it from your Pouch, then schedule it." />
       ) : (
         <Card padded={false}>
-          {state.pouches.map((pocket, index) => {
-            const b = pouchBalances(state, pocket.id);
+          {pockets.map(({ pocket, balances: b }, index) => {
             const blocked = b.unscheduledKobo <= ACTIVATION_FEE_KOBO;
             return (
               <View key={pocket.id} className={blocked ? 'opacity-50' : ''}>
@@ -29,7 +30,7 @@ export function PickPouchScreen() {
                   icon={categoryIcon(pocket.category)}
                   title={pocket.name}
                   subtitle={blocked ? 'Allocate money to this pocket first' : `${formatNaira(b.unscheduledKobo)} ready to schedule · ${formatNaira(b.confirmedHeldKobo)} held`}
-                  last={index === state.pouches.length - 1}
+                  last={index === pockets.length - 1}
                   onPress={blocked ? undefined : () => router.replace({ pathname: '/pouches/[id]/allocate', params: { id: pocket.id } })}
                 />
               </View>

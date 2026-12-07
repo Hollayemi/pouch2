@@ -1,14 +1,16 @@
 import * as Clipboard from 'expo-clipboard';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Check, CircleCheck, Copy, CreditCard, Landmark, XCircle } from 'lucide-react-native';
-import { useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { usePouchStore } from '../context/PouchStore';
-import { mainBalances } from '../domain/ledger';
+import { getErrorMessage } from '../redux/config/errors';
+import { useSimulateDepositWebhookMutation } from '../redux/slices/devApi';
+import { useGetOverviewQuery } from '../redux/slices/overviewApi';
+import { useCreateDepositMutation, useGetDepositQuery } from '../redux/slices/pouchApi';
 import { formatLagosFull } from '../domain/lagos';
 import { BlackButton, OutlineButton } from '../components/glass/Buttons';
 import { Doodle } from '../components/kit/Doodle';
-import { Card, Chip, GlassHero, InfoNote, KeyValue, MoneyInput, Segmented, Spinner, StatusPill, tabular } from '../components/kit/kit';
+import { Card, Chip, GlassHero, InfoNote, KeyValue, MoneyInput, QueryGate, Segmented, Spinner, StatusPill, tabular } from '../components/kit/kit';
 import { ScreenShell } from '../components/kit/ScreenShell';
 import { useFlows } from '../lib/flows';
 import { formatNaira } from '../utils/money';
@@ -22,15 +24,20 @@ const QUICK = [5_000, 10_000, 20_000, 50_000];
  */
 export function DepositScreen() {
   const router = useRouter();
-  const { isKycVerified, initiateDeposit } = usePouchStore();
+  const isKycVerified = useGetOverviewQuery().data?.data.user.kycStatus === 'verified';
+  const [createDeposit, { isLoading: submitting }] = useCreateDepositMutation();
   const [method, setMethod] = useState<DepositMethod>('bank_transfer');
   const [amount, setAmount] = useState('');
   const [error, setError] = useState<string>();
 
-  const submit = () => {
-    const result = initiateDeposit({ amountKobo: Number(amount) * 100, method });
-    if (!result.ok) return setError(result.error);
-    router.replace({ pathname: '/deposits/[id]', params: { id: result.value } });
+  const submit = async () => {
+    if (submitting) return;
+    try {
+      const { data } = await createDeposit({ amountKobo: Number(amount) * 100, method }).unwrap();
+      router.replace({ pathname: '/deposits/[id]', params: { id: data.id } });
+    } catch (e) {
+      setError(getErrorMessage(e));
+    }
   };
 
   return (
@@ -38,7 +45,7 @@ export function DepositScreen() {
       title="Add money"
       subtitle="Into your Pouch"
       onBack={() => router.back()}
-      footer={isKycVerified ? <BlackButton label="Continue" disabled={Number(amount) <= 0} onPress={submit} /> : <BlackButton label="Verify identity" onPress={() => router.replace('/kyc')} />}
+      footer={isKycVerified ? <BlackButton label="Continue" disabled={Number(amount) <= 0 || submitting} onPress={submit} /> : <BlackButton label="Verify identity" onPress={() => router.replace('/kyc')} />}
     >
       {!isKycVerified ? (
         <InfoNote tone="warn">Deposits are blocked until your identity is verified. It takes about a minute.</InfoNote>
@@ -59,29 +66,42 @@ export function DepositScreen() {
   );
 }
 
-const providerAccountNumber = (reference: string) => `7${reference.replace(/\D/g, '').padEnd(9, '0').slice(0, 9)}`;
-
 /** Deposit confirmation. A deposit is only credited once the provider verifies it, so pending is never shown as received. */
 export function DepositConfirmationScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { state, now, confirmDeposit, failDeposit } = usePouchStore();
   const { startFunding } = useFlows();
   const [working, setWorking] = useState(false);
   const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Poll while the deposit is pending: the provider's webhook credits it on the server, not in this screen.
+  const [pollMs, setPollMs] = useState(3000);
+  const query = useGetDepositQuery(id, { pollingInterval: pollMs });
+  const [webhook] = useSimulateDepositWebhookMutation();
+  const detail = query.data?.data;
+  const status = detail?.deposit.status;
+  useEffect(() => setPollMs(status === 'pending' || status === undefined ? 3000 : 0), [status]);
 
-  const deposit = state.deposits.find((d) => d.id === id);
-  if (!deposit) return <Redirect href="/(tabs)" />;
-  const balances = mainBalances(state);
+  if (!detail && (query.error as { status?: number } | undefined)?.status === 404) return <Redirect href="/(tabs)" />;
+  if (!detail) {
+    return (
+      <ScreenShell title="Deposit" subtitle="Your Pouch" onBack={() => router.back()}>
+        <QueryGate loading={query.isLoading} error={query.error} onRetry={query.refetch} />
+      </ScreenShell>
+    );
+  }
+  const { deposit, pouch: balances, transfer } = detail;
   const home = () => router.dismissTo('/(tabs)');
-  const reference = deposit.providerReference;
-  const account = providerAccountNumber(reference);
+  const account = transfer?.accountNumber ?? '';
 
-  // The provider's webhook, simulated. It lands whether or not the user stays on this screen.
-  const simulateWebhook = (delay: number) => {
+  // Demo mode only: stands in for the payment provider calling our webhook. Against a real backend
+  // the provider does this itself, and polling picks the result up.
+  const simulateWebhook = (delay: number, outcome: 'success' | 'failure' = 'success', reason?: string) => {
     setWorking(true);
-    timer.current = setTimeout(() => confirmDeposit(reference), delay);
+    setTimeout(() => {
+      webhook({ id: deposit.id, outcome, reason })
+        .unwrap()
+        .catch(() => setWorking(false));
+    }, delay);
   };
 
   const copy = async () => {
@@ -133,7 +153,7 @@ export function DepositConfirmationScreen() {
         ) : deposit.method === 'card' && !working ? (
           <>
             <BlackButton label={`Pay ${formatNaira(deposit.amountKobo)}`} onPress={() => simulateWebhook(1800)} />
-            <OutlineButton label="Simulate a declined card" onPress={() => failDeposit(reference, 'Your card was declined by the issuer.')} />
+            <OutlineButton label="Simulate a declined card" onPress={() => simulateWebhook(0, 'failure', 'Your card was declined by the issuer.')} />
           </>
         ) : undefined
       }
@@ -169,7 +189,7 @@ export function DepositConfirmationScreen() {
       ) : deposit.method === 'bank_transfer' ? (
         <Card padded={false}>
           <View className="px-4 pt-2">
-            <KeyValue label="Bank" value="Wema Bank" />
+            <KeyValue label="Bank" value={transfer?.bankName ?? ''} />
             <View className="flex-row items-center justify-between gap-4 border-b border-[#E9EEF6] py-3">
               <Text className="text-[14px] text-[#667085]">Account number</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Copy account number" onPress={copy} className="flex-row items-center gap-2 active:opacity-60">
@@ -177,7 +197,7 @@ export function DepositConfirmationScreen() {
                 {copied ? <Check size={16} color="#0B8574" strokeWidth={3} /> : <Copy size={16} color="#0866CE" />}
               </Pressable>
             </View>
-            <KeyValue label="Account name" value={`POUCH / ${(state.user?.fullName ?? '').toUpperCase()}`} />
+            <KeyValue label="Account name" value={transfer?.accountName ?? ''} />
             <KeyValue label="Amount" value={formatNaira(deposit.amountKobo)} strong last />
           </View>
         </Card>

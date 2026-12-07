@@ -7,6 +7,11 @@ import { AuthShell } from '../components/glass/AuthShell';
 import { GradientButton } from '../components/glass/Buttons';
 import { GlassSurface } from '../components/glass/GlassSurface';
 import { Gradient } from '../components/glass/Gradient';
+import { getErrorMessage } from '@/redux/config/errors';
+import { useAppDispatch } from '@/redux/hooks';
+import { useResendOtpMutation, useVerifyOtpMutation } from '@/redux/slices/authApi';
+import { signedIn } from '@/redux/slices/sessionSlice';
+import type { OtpPurpose } from '@/redux/types';
 import { gradients, night } from '../theme/colors';
 
 type OtpScreenProps = {
@@ -14,6 +19,7 @@ type OtpScreenProps = {
   onVerified: () => void;
   /** Where the code was sent. Falls back to generic wording when missing. */
   contact?: string;
+  purpose?: OtpPurpose;
 };
 
 const CODE_LENGTH = 6;
@@ -25,7 +31,10 @@ const tick = () => {
   Haptics.selectionAsync().catch(() => {});
 };
 
-export function OtpScreen({ onBack, onVerified, contact }: OtpScreenProps) {
+export function OtpScreen({ onBack, onVerified, contact, purpose = 'signup' }: OtpScreenProps) {
+  const dispatch = useAppDispatch();
+  const [verifyOtp, verify] = useVerifyOtpMutation();
+  const [resendOtp, resend] = useResendOtpMutation();
   const compact = useWindowDimensions().height < 700;
   const [digits, setDigits] = useState<string[]>([]);
   const [seconds, setSeconds] = useState(RESEND_SECONDS);
@@ -44,6 +53,17 @@ export function OtpScreen({ onBack, onVerified, contact }: OtpScreenProps) {
   };
 
   const complete = digits.length === CODE_LENGTH;
+  const error = verify.error ?? resend.error;
+  const submit = async () => {
+    if (!complete || verify.isLoading) return;
+    try {
+      const { data } = await verifyOtp({ contact: contact ?? '', purpose, code: digits.join('') }).unwrap();
+      if (data.auth) dispatch(signedIn({ accessToken: data.auth.accessToken }));
+      onVerified();
+    } catch {
+      setDigits([]);
+    }
+  };
   const timerText = `00:${seconds.toString().padStart(2, '0')}`;
 
   return (
@@ -92,6 +112,7 @@ export function OtpScreen({ onBack, onVerified, contact }: OtpScreenProps) {
               onPress={() => {
                 setDigits([]);
                 setSeconds(RESEND_SECONDS);
+                resendOtp({ contact: contact ?? '', purpose }).catch(() => {});
               }}
               className="active:opacity-60"
             >
@@ -104,7 +125,8 @@ export function OtpScreen({ onBack, onVerified, contact }: OtpScreenProps) {
       <View className="flex-1" />
 
       <Animated.View entering={FadeInDown.delay(260).duration(550)} style={{ gap: 14 }}>
-        <GradientButton label="Verify" onPress={onVerified} disabled={!complete} />
+        {error ? <Text className="text-center text-[14px] text-[#FF9C9C]">{getErrorMessage(error)}</Text> : null}
+        <GradientButton label={verify.isLoading ? 'Verifying…' : 'Verify'} onPress={submit} disabled={!complete || verify.isLoading} />
 
         {/* One glass panel holds the whole keypad; the keys themselves are light touch targets. */}
         <GlassSurface radius={28} className="p-2">

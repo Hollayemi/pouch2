@@ -1,16 +1,16 @@
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Lock } from 'lucide-react-native';
 import { Pressable, Text, View } from 'react-native';
-import { usePouchStore } from '../context/PouchStore';
 import { ACTIVATION_FEE_KOBO } from '../domain/config';
 import { formatLagosDateTime } from '../domain/lagos';
-import { mainBalances, pouchBalances } from '../domain/ledger';
-import { allocationProgress, history, pouchBalanceState } from '../domain/selectors';
+import { POLL_MS, useNow } from '../redux/hooks';
+import { useGetOverviewQuery } from '../redux/slices/overviewApi';
+import { useGetPocketQuery } from '../redux/slices/pocketsApi';
 import { BlackButton, OutlineButton } from '../components/glass/Buttons';
 import { ScheduleCard } from '../components/home/parts';
 import { HistoryRow } from '../components/kit/HistoryRow';
 import { BalanceBar } from '../components/kit/PouchSummaryCard';
-import { Card, GlassHero, InfoNote, SectionTitle, StatusPill, tabular } from '../components/kit/kit';
+import { Card, GlassHero, InfoNote, QueryGate, SectionTitle, StatusPill, tabular } from '../components/kit/kit';
 import { Doodle } from '../components/kit/Doodle';
 import { ScreenShell } from '../components/kit/ScreenShell';
 import { useFlows } from '../lib/flows';
@@ -37,18 +37,27 @@ function BalanceTile({ label, value, hint, dot }: { label: string; value: string
 export function PouchDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { state, now, isKycVerified } = usePouchStore();
+  const now = useNow();
   const { startFunding, startSchedule } = useFlows();
-  const pouch = state.pouches.find((p) => p.id === id);
-  if (!pouch) return <Redirect href="/(tabs)/pouches" />;
+  const query = useGetPocketQuery(id, { pollingInterval: POLL_MS });
+  const isKycVerified = useGetOverviewQuery().data?.data.user.kycStatus === 'verified';
+  const detail = query.data?.data;
 
-  const balances = pouchBalances(state, pouch.id);
-  const meta = BALANCE_STATE[pouchBalanceState(state, pouch.id)];
+  // A pocket that doesn't exist (a stale link) goes back to the list.
+  if (!detail && (query.error as { status?: number } | undefined)?.status === 404) return <Redirect href="/(tabs)/pouches" />;
+  if (!detail) {
+    return (
+      <ScreenShell title="Pocket" onBack={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/pouches'))}>
+        <QueryGate loading={query.isLoading} error={query.error} onRetry={query.refetch} />
+      </ScreenShell>
+    );
+  }
+
+  const { pocket: pouch, balances, schedules, recent } = detail;
+  const meta = BALANCE_STATE[detail.state];
   const Icon = categoryIcon(pouch.category);
-  const schedules = state.allocations.filter((a) => a.pouchId === pouch.id).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  const recent = history(state).filter((item) => item.pouchId === pouch.id).slice(0, 5);
   const canSchedule = balances.unscheduledKobo > ACTIVATION_FEE_KOBO;
-  const inPouch = mainBalances(state).unscheduledKobo;
+  const inPouch = detail.pouchAvailableKobo;
 
   return (
     <ScreenShell
@@ -126,8 +135,7 @@ export function PouchDetailScreen() {
             </View>
           </Card>
         ) : (
-          schedules.map((allocation) => {
-            const progress = allocationProgress(state, allocation.id);
+          schedules.map(({ allocation, progress }) => {
             return (
               <ScheduleCard
                 key={allocation.id}

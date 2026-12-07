@@ -5,6 +5,10 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { BlackButton, OutlineButton } from '../components/glass/Buttons';
 import { GlassField } from '../components/glass/GlassField';
 import { LightAuthShell } from '@/components/home/LightAuthShell';
+import { getErrorMessage } from '@/redux/config/errors';
+import { useAppDispatch } from '@/redux/hooks';
+import { useLoginMutation } from '@/redux/slices/authApi';
+import { signedIn } from '@/redux/slices/sessionSlice';
 
 
 type LoginScreenProps = {
@@ -21,9 +25,19 @@ export function LoginScreen({ onBack, onDone, onForgotPassword, onSignUp }: Logi
   const [password, setPassword] = useState('');
   const [hidden, setHidden] = useState(true);
 
-  const canSubmit = identifier.trim().length > 0 && password.length > 0;
-  const submit = () => {
-    if (canSubmit) onDone();
+  const dispatch = useAppDispatch();
+  const [login, { isLoading, error }] = useLoginMutation();
+
+  const canSubmit = identifier.trim().length > 0 && password.length > 0 && !isLoading;
+  const submit = async () => {
+    if (!canSubmit) return;
+    try {
+      const { data } = await login({ identifier: identifier.trim(), password }).unwrap();
+      dispatch(signedIn({ accessToken: data.accessToken }));
+      onDone();
+    } catch {
+      // The message is shown below from the mutation's error.
+    }
   };
 
   const eye = (
@@ -85,7 +99,8 @@ export function LoginScreen({ onBack, onDone, onForgotPassword, onSignUp }: Logi
       </Animated.View>
 
       <Animated.View entering={FadeInDown.delay(220).duration(500)} style={{ marginTop: 8, gap: 16 }}>
-        <BlackButton label="Log in" onPress={submit} disabled={!canSubmit} />
+        {error ? <Text className="text-[14px] text-[#C62828]">{getErrorMessage(error)}</Text> : null}
+        <BlackButton label={isLoading ? 'Logging in…' : 'Log in'} onPress={submit} disabled={!canSubmit} />
         <View className="flex-row items-center gap-3">
           <View className="h-px flex-1 bg-[#E3E8F1]" />
           <Text className="text-[12px] font-medium uppercase tracking-[1.5px] text-[#9AA4B5]">or</Text>
