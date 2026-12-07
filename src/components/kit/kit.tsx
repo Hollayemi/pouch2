@@ -5,6 +5,7 @@ import { X } from 'lucide-react-native';
 import type { IconType } from '../../types';
 import { GlassSurface } from '../glass/GlassSurface';
 import { Breathe, Sheen } from '../home/PouchCard';
+import { Doodle, type DoodleName } from './Doodle';
 
 export const tabular = { fontVariant: ['tabular-nums' as const] };
 
@@ -148,12 +149,19 @@ export function ProgressBar({ progress, tone = 'info' }: { progress: number; ton
   );
 }
 
-export function EmptyState({ icon: Icon, title, body, action }: { icon: IconType; title: string; body: string; action?: ReactNode }) {
+/** An empty list or screen. Give it a `doodle` for the hand-drawn look, or an `icon` for a plain glyph. */
+export function EmptyState({ icon: Icon, doodle, title, body, action }: { icon?: IconType; doodle?: DoodleName; title: string; body: string; action?: ReactNode }) {
   return (
     <View className="items-center gap-2 rounded-[24px] border border-dashed border-[#D5DCE8] px-6 py-9">
-      <View className="mb-1 h-14 w-14 items-center justify-center rounded-full bg-[#EEF3FB]">
-        <Icon size={26} color="#0866CE" />
-      </View>
+      {doodle ? (
+        <View className="mb-1 h-[92px] w-[92px] items-center justify-center rounded-full bg-[#EEF3FB]">
+          <Doodle name={doodle} size={62} color="#0B2A5B" />
+        </View>
+      ) : Icon ? (
+        <View className="mb-1 h-14 w-14 items-center justify-center rounded-full bg-[#EEF3FB]">
+          <Icon size={26} color="#0866CE" />
+        </View>
+      ) : null}
       <Text className="text-center text-[17px] font-bold text-night-950">{title}</Text>
       <Text className="mb-2 max-w-[300px] text-center text-[14px] leading-5 text-[#667085]">{body}</Text>
       {action}
@@ -234,6 +242,26 @@ export function GlassHero({ children, height }: { children: ReactNode; height?: 
         {children}
       </GlassSurface>
     </Breathe>
+  );
+}
+
+/** Compact action pills that sit inside a hero card. The first is solid white, the others translucent. */
+export function HeroActions({ actions }: { actions: Array<{ label: string; icon: IconType; onPress: () => void; primary?: boolean }> }) {
+  return (
+    <View className="mt-4 flex-row gap-2.5">
+      {actions.map(({ label, icon: Icon, onPress, primary }) => (
+        <Pressable
+          key={label}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          onPress={onPress}
+          className={`h-11 flex-1 flex-row items-center justify-center gap-2 rounded-2xl ${primary ? 'bg-white active:bg-white/85' : 'bg-white/20 active:bg-white/30'}`}
+        >
+          <Icon size={17} color={primary ? '#080D1C' : '#FFFFFF'} strokeWidth={2.4} />
+          <Text className={`text-[14.5px] font-semibold ${primary ? 'text-night-950' : 'text-white'}`}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
   );
 }
 

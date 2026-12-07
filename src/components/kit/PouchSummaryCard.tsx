@@ -5,7 +5,7 @@ import { BALANCE_STATE, categoryIcon } from '../../lib/labels';
 import { formatNaira } from '../../utils/money';
 import { StatusPill, tabular } from './kit';
 
-/** Where a Pouch's money sits: unscheduled, committed to schedules, or already released. */
+/** Where a pocket's money sits: unscheduled, committed to schedules, or already released. */
 export function BalanceBar({ balances }: { balances: PouchBalances }) {
   const committed = balances.reservedKobo + balances.pendingPayoutKobo;
   const total = balances.unscheduledKobo + committed + balances.releasedKobo;
@@ -39,7 +39,7 @@ export function PouchSummaryCard({ name, category, balances, balanceState, onPre
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${name} Pouch`}
+      accessibilityLabel={`${name} pocket`}
       onPress={onPress}
       className="gap-4 rounded-[26px] border border-[#E9EEF6] bg-[#F6F8FC] p-4 active:bg-[#EEF2F8]"
     >
@@ -51,16 +51,18 @@ export function PouchSummaryCard({ name, category, balances, balanceState, onPre
           <Text className="text-[17px] font-semibold tracking-tight text-night-950" numberOfLines={1}>
             {name}
           </Text>
-          <Text className="mt-0.5 text-[12.5px] text-[#8793A8]">{category}</Text>
+          <View className="mt-1 flex-row items-center gap-2">
+            <Text className="text-[12.5px] text-[#8793A8]">{category}</Text>
+            <StatusPill label={meta.label} tone={meta.tone} />
+          </View>
         </View>
-        <StatusPill label={meta.label} tone={meta.tone} />
         <ChevronRight size={18} color="#9AA4B5" />
       </View>
       <View>
         <Text className="text-[26px] font-bold tracking-tight text-night-950" style={tabular}>
           {formatNaira(balances.confirmedHeldKobo)}
         </Text>
-        <Text className="text-[12.5px] text-[#667085]">Held in this Pouch</Text>
+        <Text className="text-[12.5px] text-[#667085]">In this pocket</Text>
       </View>
       <BalanceBar balances={balances} />
       <View className="flex-row gap-3">

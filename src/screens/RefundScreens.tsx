@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { usePouchStore } from '../context/PouchStore';
 import { refundableKobo } from '../domain/engine';
+import { MAIN_POUCH_ID } from '../domain/ledger';
+import { holderName } from '../domain/selectors';
 import { formatLagosDateTime } from '../domain/lagos';
 import type { RefundReason, RefundStatus } from '../domain/types';
 import { BlackButton } from '../components/glass/Buttons';
@@ -20,15 +22,15 @@ export function RefundListScreen() {
       title="Refund requests"
       subtitle="Exceptional refunds are reviewed by our team."
       onBack={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/profile'))}
-      footer={<BlackButton label="New request" chevron={false} disabled={state.pouches.length === 0} onPress={() => router.push('/refunds/new')} />}
+      footer={<BlackButton label="New request" chevron={false} onPress={() => router.push('/refunds/new')} />}
     >
       {state.refunds.length === 0 ? (
-        <EmptyState icon={Undo2} title="No refund requests" body="Ordinary withdrawals are not available. If something urgent comes up, you can ask for an exceptional refund." />
+        <EmptyState doodle="scales" title="No refund requests" body="Ordinary withdrawals are not available. If something urgent comes up, you can ask for an exceptional refund." />
       ) : (
         <Card padded={false}>
           {state.refunds.map((refund, index) => {
             const meta = REFUND_STATUS[refund.status];
-            return <ListRow key={refund.id} icon={Undo2} title={formatNaira(refund.amountKobo)} subtitle={`${state.pouches.find((p) => p.id === refund.pouchId)?.name ?? 'Pouch'} · ${formatLagosDateTime(Date.parse(refund.updatedAt), now)}`} right={<StatusPill label={meta.label} tone={meta.tone} />} onPress={() => router.push({ pathname: '/refunds/[id]', params: { id: refund.id } })} last={index === state.refunds.length - 1} />;
+            return <ListRow key={refund.id} icon={Undo2} title={formatNaira(refund.amountKobo)} subtitle={`${holderName(state, refund.pouchId)} · ${formatLagosDateTime(Date.parse(refund.updatedAt), now)}`} right={<StatusPill label={meta.label} tone={meta.tone} />} onPress={() => router.push({ pathname: '/refunds/[id]', params: { id: refund.id } })} last={index === state.refunds.length - 1} />;
           })}
         </Card>
       )}
@@ -41,14 +43,12 @@ export function RefundNewScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ pouchId?: string; allocationId?: string }>();
   const { state, submitRefund } = usePouchStore();
-  const [pouchId, setPouchId] = useState(params.pouchId ?? state.pouches[0]?.id ?? '');
+  const [pouchId, setPouchId] = useState(params.pouchId ?? MAIN_POUCH_ID);
   const [allocationId, setAllocationId] = useState<string | undefined>(params.allocationId);
   const [reason, setReason] = useState<RefundReason>('emergency');
   const [amount, setAmount] = useState('');
   const [details, setDetails] = useState('');
   const [error, setError] = useState<string>();
-  if (state.pouches.length === 0) return <Redirect href="/(tabs)/pouches" />;
-
   const schedules = state.allocations.filter((a) => a.pouchId === pouchId && a.status === 'ACTIVE');
   const eligible = refundableKobo(state, pouchId, allocationId);
   const over = Number(amount) * 100 > eligible;
@@ -67,15 +67,15 @@ export function RefundNewScreen() {
       footer={<BlackButton label="Submit request" disabled={Number(amount) <= 0 || over || details.trim().length < 10} onPress={submit} />}
     >
       <InfoNote tone="warn">Ordinary withdrawals are not supported. A refund is reviewed first, and cancelling a schedule stops its remaining releases.</InfoNote>
-      {state.pouches.length > 1 ? (
-        <View className="gap-2.5">
-          <SectionTitle title="Pouch" />
-          <View className="flex-row flex-wrap gap-2">{state.pouches.map((p) => <Chip key={p.id} label={p.name} selected={p.id === pouchId} onPress={() => { setPouchId(p.id); setAllocationId(undefined); setError(undefined); }} />)}</View>
+      <View className="gap-2.5">
+        <SectionTitle title="From" />
+        <View className="flex-row flex-wrap gap-2">
+          {[{ id: MAIN_POUCH_ID, name: 'Pouch' }, ...state.pouches].map((p) => <Chip key={p.id} label={p.name} selected={p.id === pouchId} onPress={() => { setPouchId(p.id); setAllocationId(undefined); setError(undefined); }} />)}
         </View>
-      ) : null}
+      </View>
       <View className="gap-2.5">
         <SectionTitle title="Take it from" />
-        <OptionCard title="Unscheduled balance" description={`Up to ${formatNaira(refundableKobo(state, pouchId))}`} selected={!allocationId} onPress={() => setAllocationId(undefined)} />
+        <OptionCard title={pouchId === MAIN_POUCH_ID ? 'Money in your Pouch' : 'Unscheduled balance'} description={`Up to ${formatNaira(refundableKobo(state, pouchId))}`} selected={!allocationId} onPress={() => setAllocationId(undefined)} />
         {schedules.map((a) => <OptionCard key={a.id} title="Cancel a schedule" description={`${formatNaira(a.allocatedAmountKobo)} schedule. Its unreleased money is included.`} selected={allocationId === a.id} onPress={() => setAllocationId(a.id)} />)}
       </View>
       <View className="gap-2.5">
@@ -103,7 +103,6 @@ export function RefundDetailScreen() {
   const refund = state.refunds.find((r) => r.id === id);
   if (!refund) return <Redirect href="/refunds" />;
   const meta = REFUND_STATUS[refund.status];
-  const pouch = state.pouches.find((p) => p.id === refund.pouchId);
   const stopped = refund.status === 'REJECTED' || refund.status === 'FAILED';
   const reached = (step: RefundStatus) => (refund.status === 'COMPLETED' ? true : refund.status === 'APPROVED' || refund.status === 'PROCESSING' ? ORDER.indexOf(step) <= 2 : ORDER.indexOf(step) <= ORDER.indexOf(refund.status));
 
@@ -117,7 +116,7 @@ export function RefundDetailScreen() {
   return (
     <ScreenShell
       title="Refund request"
-      subtitle={pouch?.name}
+      subtitle={holderName(state, refund.pouchId)}
       onBack={() => (router.canGoBack() ? router.back() : router.replace('/refunds'))}
       hero={
         <GlassHero>
@@ -142,7 +141,7 @@ export function RefundDetailScreen() {
       <Card padded={false}>
         <View className="px-4 pt-1">
           <KeyValue label="Reason" value={REFUND_REASONS.find((r) => r.value === refund.reason)?.title ?? ''} />
-          <KeyValue label="Source" value={refund.allocationId ? 'Cancelled schedule and unscheduled balance' : 'Unscheduled balance'} />
+          <KeyValue label="Source" value={refund.allocationId ? 'Cancelled schedule and unscheduled balance' : refund.pouchId === MAIN_POUCH_ID ? 'Pouch balance' : 'Unscheduled balance'} />
           <KeyValue label="Submitted" value={formatLagosDateTime(Date.parse(refund.createdAt), now)} />
           <KeyValue label="Last update" value={formatLagosDateTime(Date.parse(refund.updatedAt), now)} last />
         </View>

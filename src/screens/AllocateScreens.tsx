@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useAllocationDraft } from '../context/AllocationDraft';
 import { usePouchStore } from '../context/PouchStore';
+import { useFlows } from '../lib/flows';
 import { ACTIVATION_FEE_KOBO, MAX_RELEASES } from '../domain/config';
 import { formatKeyLong, formatLagosDateTime, formatKeyShort, formatTimeKey12, isWeekendKey, lagosDateKey, nextWeekdayKey } from '../domain/lagos';
 import { pouchBalances } from '../domain/ledger';
@@ -43,9 +44,10 @@ const Hero = ({ step, label, children }: { step: number; label: string; children
   </View>
 );
 
-/* Step 1: how much of the unscheduled balance to allocate (FR-006) */
+/* Step 1: how much of the pocket's balance to schedule (FR-006) */
 export function AllocateAmountScreen() {
   const w = useWizard();
+  const { startFunding } = useFlows();
   const started = useRef(false);
 
   useEffect(() => {
@@ -66,13 +68,14 @@ export function AllocateAmountScreen() {
       onBack={() => w.router.back()}
       hero={
         <Hero step={1} label="Amount">
-          <Text className="text-[14px] font-medium text-white/75">Unscheduled balance</Text>
+          <Text className="text-[14px] font-medium text-white/75">In this pocket</Text>
           <Text className="mt-1 text-[36px] font-bold leading-[42px] tracking-tight text-white" style={tabular}>{formatNaira(w.balances.unscheduledKobo)}</Text>
         </Hero>
       }
-      footer={<BlackButton label="Continue" disabled={w.amountKobo <= 0 || over} onPress={() => w.router.push({ pathname: '/pouches/[id]/allocate/pattern', params: { id: w.pouch!.id } })} />}
+      footer={w.maxKobo <= 0 ? <BlackButton label="Allocate to this pocket" onPress={() => startFunding(w.pouch!.id)} /> : <BlackButton label="Continue" disabled={w.amountKobo <= 0 || over} onPress={() => w.router.push({ pathname: '/pouches/[id]/allocate/pattern', params: { id: w.pouch!.id } })} />}
     >
-      <MoneyInput value={w.draft.amount} onChangeText={(amount) => w.update({ amount })} error={over ? `You can schedule up to ${formatNaira(w.maxKobo)}.` : undefined} autoFocus />
+      {w.maxKobo <= 0 ? <InfoNote tone="warn">This pocket does not hold enough to schedule yet. Allocate money to it from your Pouch first.</InfoNote> : null}
+      <MoneyInput value={w.draft.amount} onChangeText={(amount) => w.update({ amount })} error={over && w.maxKobo > 0 ? `You can schedule up to ${formatNaira(w.maxKobo)}.` : undefined} autoFocus />
       <View className="flex-row flex-wrap gap-2">
         {[0.25, 0.5, 0.75].map((f) => <Chip key={f} label={`${f * 100}%`} onPress={() => pct(f)} />)}
         <Chip label="Max" onPress={() => pct(1)} />
@@ -80,9 +83,9 @@ export function AllocateAmountScreen() {
       <Card>
         <KeyValue label="Scheduled now" value={formatNaira(w.amountKobo)} />
         <KeyValue label="Activation fee" value={w.amountKobo > 0 ? formatNaira(ACTIVATION_FEE_KOBO) : '₦0'} />
-        <KeyValue label="Stays unscheduled" value={formatNaira(remainder)} strong last />
+        <KeyValue label="Stays in pocket" value={formatNaira(remainder)} strong last />
       </Card>
-      <InfoNote>You can schedule part of your balance now and the rest later, as separate schedules.</InfoNote>
+      <InfoNote>You can schedule part of this pocket now and the rest later, as separate schedules.</InfoNote>
     </ScreenShell>
   );
 }
@@ -102,7 +105,7 @@ export function AllocatePatternScreen() {
       onBack={() => w.router.back()}
       hero={
         <Hero step={2} label="Release days">
-          <Text className="text-[14px] font-medium text-white/75">Allocating</Text>
+          <Text className="text-[14px] font-medium text-white/75">Scheduling</Text>
           <Text className="mt-1 text-[36px] font-bold leading-[42px] tracking-tight text-white" style={tabular}>{formatNaira(w.amountKobo)}</Text>
         </Hero>
       }
@@ -225,7 +228,7 @@ export function AllocatePreviewScreen() {
     >
       <Card padded={false}>
         <View className="px-4 pt-1">
-          <KeyValue label="Allocation" value={formatNaira(w.amountKobo)} strong />
+          <KeyValue label="Scheduled amount" value={formatNaira(w.amountKobo)} strong />
           <KeyValue label="Schedule" value={frequencyLabel(w.draft.frequency, w.draft.pattern)} />
           <KeyValue label="First release" value={p.firstDate ? formatKeyLong(p.firstDate) : ''} />
           <KeyValue label="Last release" value={p.lastDate ? formatKeyLong(p.lastDate) : ''} />
@@ -237,11 +240,11 @@ export function AllocatePreviewScreen() {
       <View className="gap-2.5">
         <SectionTitle title="Fees" />
         <Card>
-          <KeyValue label="Allocation (your money)" value={formatNaira(w.amountKobo)} />
+          <KeyValue label="Scheduled amount (your money)" value={formatNaira(w.amountKobo)} />
           <KeyValue label="Activation fee" value={formatNaira(ACTIVATION_FEE_KOBO)} />
-          <KeyValue label="Unscheduled after" value={formatNaira(after)} strong last />
+          <KeyValue label="Left in pocket after" value={formatNaira(after)} strong last />
         </Card>
-        <Text className="px-1 text-[12.5px] leading-[18px] text-[#8793A8]">The fee is charged once, separately, from your unscheduled balance. It never reduces your scheduled releases. Placeholder pricing until partner rates are confirmed.</Text>
+        <Text className="px-1 text-[12.5px] leading-[18px] text-[#8793A8]">The fee is charged once, separately, from this pocket's balance. It never reduces your scheduled releases. Placeholder pricing until partner rates are confirmed.</Text>
       </View>
 
       <View className="gap-2.5">
@@ -300,7 +303,7 @@ export function AllocateDoneScreen() {
       footer={
         <>
           <BlackButton label="View schedule" onPress={() => router.replace({ pathname: '/allocations/[id]', params: { id: allocation.id } })} />
-          <OutlineButton label="Back to Pouch" onPress={() => router.dismissTo({ pathname: '/pouches/[id]', params: { id } })} />
+          <OutlineButton label="Back to pocket" onPress={() => router.dismissTo({ pathname: '/pouches/[id]', params: { id } })} />
         </>
       }
     >
@@ -311,7 +314,7 @@ export function AllocateDoneScreen() {
           <KeyValue label="Send to" value={bank ? `${bank.bankName} •••• ${bank.accountNumber.slice(-4)}` : ''} last />
         </View>
       </Card>
-      <InfoNote tone="success">We will notify you before each release and when it is sent. Money you deposit later stays unscheduled and does not change this schedule.</InfoNote>
+      <InfoNote tone="success">We will notify you before each release and when it is sent. Money you allocate to this pocket later stays unscheduled and does not change this schedule.</InfoNote>
     </ScreenShell>
   );
 }

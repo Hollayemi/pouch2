@@ -43,7 +43,7 @@ export function ProfileScreen() {
       <View className="gap-2.5">
         <SectionTitle title="Account" />
         <Card padded={false}>
-          <ListRow icon={ShieldCheck} title="Identity verification" subtitle={kyc === 'verified' ? `${user?.kycIdType ?? 'ID'} confirmed` : 'Required before you can deposit'} onPress={() => router.push('/kyc')} />
+          <ListRow icon={ShieldCheck} title="Identity verification" subtitle={kyc === 'verified' ? `${user?.kycIdType ?? 'ID'} confirmed` : 'Required before you can add money'} onPress={() => router.push('/kyc')} />
           <ListRow icon={Landmark} title="Payout accounts" subtitle={`${state.bankAccounts.length} verified`} onPress={() => router.push('/bank')} />
           <ListRow icon={Bell} title="Notifications" subtitle={unread ? `${unread} unread` : 'All caught up'} onPress={() => router.push('/notifications')} />
           <ListRow icon={Undo2} title="Refund requests" subtitle={pendingRefund ? 'One in review' : 'Exceptional refunds'} onPress={() => router.push('/refunds')} last />
@@ -58,7 +58,7 @@ export function ProfileScreen() {
         </Card>
       </View>
 
-      <InfoNote>How Pouch works: money you deposit is released only on the schedules you set. Ordinary withdrawals are not available, and exceptional cases can request a refund.</InfoNote>
+      <InfoNote>How Pouch works: you add money to your Pouch, allocate it to pockets like Feeding or Wifi, and each pocket releases money on the schedule you set. Ordinary withdrawals are not available, and exceptional cases can request a refund.</InfoNote>
 
       <Card padded={false}>
         <ListRow icon={LogOut} title="Sign out" danger onPress={() => Alert.alert('Sign out?', 'You will need to log in again.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: logout }])} last />

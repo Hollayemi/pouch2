@@ -4,13 +4,14 @@ import { Pressable, Text, View } from 'react-native';
 import { usePouchStore } from '../context/PouchStore';
 import { ACTIVATION_FEE_KOBO } from '../domain/config';
 import { formatLagosDateTime } from '../domain/lagos';
-import { pouchBalances } from '../domain/ledger';
+import { mainBalances, pouchBalances } from '../domain/ledger';
 import { allocationProgress, history, pouchBalanceState } from '../domain/selectors';
 import { BlackButton, OutlineButton } from '../components/glass/Buttons';
 import { ScheduleCard } from '../components/home/parts';
 import { HistoryRow } from '../components/kit/HistoryRow';
 import { BalanceBar } from '../components/kit/PouchSummaryCard';
 import { Card, GlassHero, InfoNote, SectionTitle, StatusPill, tabular } from '../components/kit/kit';
+import { Doodle } from '../components/kit/Doodle';
 import { ScreenShell } from '../components/kit/ScreenShell';
 import { useFlows } from '../lib/flows';
 import { BALANCE_STATE, categoryIcon } from '../lib/labels';
@@ -37,7 +38,7 @@ export function PouchDetailScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { state, now, isKycVerified } = usePouchStore();
-  const { startDeposit, startAllocation } = useFlows();
+  const { startFunding, startSchedule } = useFlows();
   const pouch = state.pouches.find((p) => p.id === id);
   if (!pouch) return <Redirect href="/(tabs)/pouches" />;
 
@@ -47,6 +48,7 @@ export function PouchDetailScreen() {
   const schedules = state.allocations.filter((a) => a.pouchId === pouch.id).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const recent = history(state).filter((item) => item.pouchId === pouch.id).slice(0, 5);
   const canSchedule = balances.unscheduledKobo > ACTIVATION_FEE_KOBO;
+  const inPouch = mainBalances(state).unscheduledKobo;
 
   return (
     <ScreenShell
@@ -61,7 +63,7 @@ export function PouchDetailScreen() {
             </View>
             <StatusPill label={meta.label} tone={meta.tone} />
           </View>
-          <Text className="mt-4 text-[14px] font-medium text-white/75">Confirmed held</Text>
+          <Text className="mt-4 text-[14px] font-medium text-white/75">In this pocket</Text>
           <Text className="mt-0.5 text-[38px] font-bold leading-[44px] tracking-tight text-white" style={tabular}>
             {formatNaira(balances.confirmedHeldKobo)}
           </Text>
@@ -73,21 +75,33 @@ export function PouchDetailScreen() {
     >
       <View className="flex-row gap-3">
         <View className="flex-1">
-          <BlackButton label="Deposit" chevron={false} onPress={() => startDeposit(pouch.id)} />
+          <BlackButton label="Allocate" chevron={false} onPress={() => startFunding(pouch.id)} />
         </View>
         <View className="flex-1">
-          <OutlineButton label="Schedule" disabled={isKycVerified && !canSchedule} onPress={() => startAllocation(pouch.id)} />
+          <OutlineButton label="Schedule" disabled={isKycVerified && !canSchedule} onPress={() => startSchedule(pouch.id)} />
         </View>
       </View>
 
-      {!isKycVerified ? <InfoNote tone="warn">Verify your identity before you deposit. It takes about a minute.</InfoNote> : null}
-      {isKycVerified && balances.totalDepositedKobo === 0 ? <InfoNote>This Pouch is empty. Deposit any amount, any time. Nothing is scheduled until you choose to.</InfoNote> : null}
-      {isKycVerified && balances.unscheduledKobo > 0 && !canSchedule ? <InfoNote>Your unscheduled balance is too small to schedule once the activation fee is included.</InfoNote> : null}
+      {!isKycVerified ? <InfoNote tone="warn">Verify your identity before you add money. It takes about a minute.</InfoNote> : null}
+      {isKycVerified && balances.totalDepositedKobo === 0 ? (
+        <Card>
+          <View className="flex-row items-center gap-4">
+            <Doodle name="coinJar" size={64} />
+            <View className="flex-1">
+              <Text className="text-[15px] font-semibold text-night-950">This pocket is empty</Text>
+              <Text className="mt-0.5 text-[13.5px] leading-5 text-[#4B5567]">
+                {inPouch > 0 ? `Allocate money to it from your Pouch (${formatNaira(inPouch)} available).` : 'Add money to your Pouch, then allocate some of it here.'} Pockets are never deposited into directly.
+              </Text>
+            </View>
+          </View>
+        </Card>
+      ) : null}
+      {isKycVerified && balances.unscheduledKobo > 0 && !canSchedule ? <InfoNote>This pocket holds too little to schedule once the activation fee is included. Allocate a little more to it.</InfoNote> : null}
 
       <View className="gap-3">
         <SectionTitle title="Balances" />
         <View className="flex-row gap-3">
-          <BalanceTile label="Unscheduled" value={formatNaira(balances.unscheduledKobo)} hint="Ready to allocate" dot="#0866CE" />
+          <BalanceTile label="Unscheduled" value={formatNaira(balances.unscheduledKobo)} hint="Ready to schedule" dot="#0866CE" />
           <BalanceTile label="Reserved" value={formatNaira(balances.reservedKobo)} hint="For active schedules" dot="#12A594" />
         </View>
         <View className="flex-row gap-3">
@@ -106,7 +120,10 @@ export function PouchDetailScreen() {
         <SectionTitle title="Schedules" />
         {schedules.length === 0 ? (
           <Card>
-            <Text className="text-[14px] leading-5 text-[#667085]">No schedules yet. Money you deposit stays unscheduled until you allocate it, and you can allocate part or all of it.</Text>
+            <View className="flex-row items-center gap-4">
+              <Doodle name="calendar" size={56} />
+              <Text className="flex-1 text-[14px] leading-5 text-[#667085]">No schedules yet. Money in this pocket stays unscheduled until you schedule it, and you can schedule part or all of it.</Text>
+            </View>
           </Card>
         ) : (
           schedules.map((allocation) => {
@@ -140,7 +157,7 @@ export function PouchDetailScreen() {
       <View className="flex-row items-start gap-3 rounded-2xl bg-[#F1F4FA] p-4">
         <Lock size={18} color="#4B5567" />
         <View className="flex-1">
-          <Text className="text-[13.5px] leading-5 text-[#4B5567]">Money in a Pouch cannot be withdrawn on demand. It is released on the schedules you set.</Text>
+          <Text className="text-[13.5px] leading-5 text-[#4B5567]">Money in your Pouch and pockets cannot be withdrawn on demand. A pocket releases on the schedules you set.</Text>
           <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/refunds/new', params: { pouchId: pouch.id } })} hitSlop={8} className="mt-2 active:opacity-60">
             <Text className="text-[13.5px] font-semibold text-[#0866CE]">Request an exceptional refund</Text>
           </Pressable>

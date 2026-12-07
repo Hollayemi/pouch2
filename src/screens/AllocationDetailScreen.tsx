@@ -30,7 +30,7 @@ export function AllocationDetailScreen() {
       hero={
         <GlassHero>
           <View className="flex-row items-center justify-between">
-            <Text className="text-[14px] font-medium text-white/75">Allocated</Text>
+            <Text className="text-[14px] font-medium text-white/75">Scheduled</Text>
             <StatusPill label={meta.label} tone={meta.tone} />
           </View>
           <Text className="mt-1 text-[36px] font-bold leading-[42px] tracking-tight text-white" style={tabular}>{formatNaira(allocation.allocatedAmountKobo)}</Text>

@@ -1,6 +1,13 @@
 import type { AppState, LedgerLine, PouchBalances, Transaction, TransactionKind } from './types';
 
-/** Per-Pouch ledger accounts. Provider inflows sit in a clearing account so every transaction balances. */
+/**
+ * The user's Pouch: the one balance that deposits land in. It reuses the per-pocket account layout under a
+ * reserved id, so its `unscheduled` account is the money that is funded but not yet allocated to a pocket.
+ * Money only leaves it by being allocated to a pocket (or, exceptionally, refunded).
+ */
+export const MAIN_POUCH_ID = 'main';
+
+/** Per-pocket ledger accounts. Provider inflows sit in a clearing account so every transaction balances. */
 export const PROVIDER_CLEARING = 'provider:clearing';
 export const account = (pouchId: string, name: 'unscheduled' | 'reserved' | 'pending' | 'released' | 'refunded' | 'fees') => `pouch:${pouchId}:${name}`;
 
@@ -70,6 +77,10 @@ const ZERO: PouchBalances = {
   totalDepositedKobo: 0,
 };
 
+/** Balances of the user's Pouch: funded money that has not been allocated to a pocket yet. */
+export const mainBalances = (state: AppState): PouchBalances => pouchBalances(state, MAIN_POUCH_ID);
+
+/** Sum across the pockets only. The Pouch itself is `mainBalances`. */
 export function totalBalances(state: AppState): PouchBalances {
   return state.pouches.reduce((sum, pouch) => {
     const b = pouchBalances(state, pouch.id);

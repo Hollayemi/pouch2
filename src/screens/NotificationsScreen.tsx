@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { ArrowDownToLine, ArrowUpRight, Bell, CalendarCheck, CircleCheck, Clock3, ShieldCheck, Undo2 } from 'lucide-react-native';
+import { ArrowDownToLine, ArrowUpRight, CalendarCheck, CircleCheck, Clock3, ShieldCheck, Undo2, WalletCards } from 'lucide-react-native';
 import { Pressable, Text, View } from 'react-native';
 import { usePouchStore } from '../context/PouchStore';
 import { formatLagosDateTime } from '../domain/lagos';
@@ -10,6 +10,7 @@ import type { IconType } from '../types';
 
 const ICONS: Record<NotificationType, IconType> = {
   deposit: ArrowDownToLine,
+  pocket_funding: WalletCards,
   schedule: CalendarCheck,
   upcoming_release: Clock3,
   payout: ArrowUpRight,
@@ -36,7 +37,7 @@ export function NotificationsScreen() {
       ) : undefined}
     >
       {state.notifications.length === 0 ? (
-        <EmptyState icon={Bell} title="No notifications yet" body="Deposits, upcoming releases, payouts and security changes will be listed here." />
+        <EmptyState doodle="bulb" title="No notifications yet" body="Deposits, allocations, upcoming releases, payouts and security changes will be listed here." />
       ) : (
         <Card padded={false}>
           {state.notifications.map((n, index) => {

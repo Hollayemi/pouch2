@@ -1,4 +1,4 @@
-import { account, pouchBalances } from './ledger';
+import { MAIN_POUCH_ID, account, pouchBalances } from './ledger';
 import type { AppState, Release, PouchBalanceState } from './types';
 
 /** PRD section 7 balance classification, derived from the ledger and payout states. */
@@ -38,20 +38,25 @@ export function nextRelease(state: AppState): Release | undefined {
 
 export const unreadCount = (state: AppState) => state.notifications.filter((n) => !n.readAt).length;
 
-export type SetupStep = { key: 'kyc' | 'bank' | 'pouch' | 'deposit' | 'schedule'; title: string; hint: string; done: boolean; route: string };
+export type SetupStep = { key: 'kyc' | 'bank' | 'deposit' | 'pocket' | 'allocate' | 'schedule'; title: string; hint: string; done: boolean; route: string };
 
 /** The onboarding checklist the dashboard shows. Derived from real state, so it can never drift. */
 export function setupSteps(state: AppState): SetupStep[] {
   return [
-    { key: 'kyc', title: 'Verify your identity', hint: 'Required before you can deposit', done: state.user?.kycStatus === 'verified', route: '/kyc' },
+    { key: 'kyc', title: 'Verify your identity', hint: 'Required before you can add money', done: state.user?.kycStatus === 'verified', route: '/kyc' },
     { key: 'bank', title: 'Add a payout account', hint: 'Where your releases are sent', done: state.bankAccounts.some((b) => b.verificationStatus === 'verified'), route: '/bank/add' },
-    { key: 'pouch', title: 'Create your first Pouch', hint: 'A place for money you plan to release', done: state.pouches.length > 0, route: '/pouches/create' },
-    { key: 'deposit', title: 'Make a deposit', hint: 'Any amount, any time', done: state.deposits.some((d) => d.status === 'confirmed'), route: '/deposit' },
-    { key: 'schedule', title: 'Schedule your releases', hint: 'Choose when money is sent to you', done: state.allocations.length > 0, route: '/allocate' },
+    { key: 'deposit', title: 'Add money to your Pouch', hint: 'Any amount, any time', done: state.deposits.some((d) => d.status === 'confirmed'), route: '/deposit' },
+    { key: 'pocket', title: 'Create a pocket', hint: 'Feeding, Wifi, Rent: one for each need', done: state.pouches.length > 0, route: '/pouches/create' },
+    { key: 'allocate', title: 'Allocate money to a pocket', hint: 'Move money from your Pouch into a pocket', done: state.transactions.some((t) => t.kind === 'POCKET_FUNDING'), route: '/fund-pocket' },
+    { key: 'schedule', title: 'Schedule your releases', hint: 'Choose when a pocket pays out to you', done: state.allocations.length > 0, route: '/allocate' },
   ];
 }
 
-export type HistoryKind = 'deposit' | 'fee' | 'reservation' | 'payout' | 'refund' | 'reversal';
+/** "Pouch" for the user's main balance, otherwise the pocket's own name. */
+export const holderName = (state: AppState, pouchId: string) =>
+  pouchId === MAIN_POUCH_ID ? 'Pouch' : state.pouches.find((p) => p.id === pouchId)?.name ?? 'Pocket';
+
+export type HistoryKind = 'deposit' | 'funding' | 'fee' | 'reservation' | 'payout' | 'refund' | 'reversal';
 export type HistoryStatus = 'pending' | 'completed' | 'failed' | 'review';
 
 export type HistoryItem = {
@@ -69,7 +74,7 @@ export type HistoryItem = {
 
 /** PRD FR-019: one traceable list of deposits, fees, reservations, payouts, failures, refunds and reversals. */
 export function history(state: AppState): HistoryItem[] {
-  const nameOf = (pouchId: string) => state.pouches.find((p) => p.id === pouchId)?.name ?? 'Pouch';
+  const nameOf = (pouchId: string) => holderName(state, pouchId);
   const items: HistoryItem[] = [];
 
   for (const d of state.deposits) {
@@ -77,23 +82,25 @@ export function history(state: AppState): HistoryItem[] {
       ref: d.ref,
       kind: 'deposit',
       title: 'Deposit',
-      subtitle: `${nameOf(d.pouchId)} · ${d.method === 'card' ? 'Debit card' : 'Bank transfer'}`,
+      subtitle: `Pouch · ${d.method === 'card' ? 'Debit card' : 'Bank transfer'}`,
       amountKobo: d.amountKobo,
       direction: 'in',
       status: d.status === 'confirmed' ? 'completed' : d.status === 'failed' ? 'failed' : 'pending',
       at: d.confirmedAt ?? d.createdAt,
-      pouchId: d.pouchId,
-      pouchName: nameOf(d.pouchId),
+      pouchId: MAIN_POUCH_ID,
+      pouchName: nameOf(MAIN_POUCH_ID),
     });
   }
 
   for (const tx of state.transactions) {
-    if (tx.kind === 'FEE') {
+    if (tx.kind === 'POCKET_FUNDING') {
+      items.push({ ref: tx.ref, kind: 'funding', title: 'Allocated to pocket', subtitle: `Pouch to ${nameOf(tx.pouchId)}`, amountKobo: tx.lines.find((l) => l.amountKobo > 0)?.amountKobo ?? 0, direction: 'neutral', status: 'completed', at: tx.at, pouchId: tx.pouchId, pouchName: nameOf(tx.pouchId) });
+    } else if (tx.kind === 'FEE') {
       items.push({ ref: tx.ref, kind: 'fee', title: 'Activation fee', subtitle: nameOf(tx.pouchId), amountKobo: tx.lines.find((l) => l.amountKobo > 0 && l.account.endsWith(':fees'))?.amountKobo ?? 0, direction: 'out', status: 'completed', at: tx.at, pouchId: tx.pouchId, pouchName: nameOf(tx.pouchId) });
     } else if (tx.kind === 'RESERVATION') {
       items.push({ ref: tx.ref, kind: 'reservation', title: 'Reserved for schedule', subtitle: nameOf(tx.pouchId), amountKobo: tx.lines.find((l) => l.amountKobo > 0)?.amountKobo ?? 0, direction: 'neutral', status: 'completed', at: tx.at, pouchId: tx.pouchId, pouchName: nameOf(tx.pouchId) });
     } else if (tx.kind === 'REVERSAL') {
-      items.push({ ref: tx.ref, kind: 'reversal', title: 'Returned to unscheduled', subtitle: nameOf(tx.pouchId), amountKobo: tx.lines.find((l) => l.amountKobo > 0)?.amountKobo ?? 0, direction: 'neutral', status: 'completed', at: tx.at, pouchId: tx.pouchId, pouchName: nameOf(tx.pouchId) });
+      items.push({ ref: tx.ref, kind: 'reversal', title: 'Returned to pocket balance', subtitle: nameOf(tx.pouchId), amountKobo: tx.lines.find((l) => l.amountKobo > 0)?.amountKobo ?? 0, direction: 'neutral', status: 'completed', at: tx.at, pouchId: tx.pouchId, pouchName: nameOf(tx.pouchId) });
     }
   }
 
@@ -143,7 +150,8 @@ export function ledgerFor(state: AppState, item: HistoryItem) {
 export const accountLabel = (name: string) => {
   if (name.startsWith('provider:')) return 'Provider (incoming)';
   const kind = name.split(':')[2];
-  return { unscheduled: 'Unscheduled balance', reserved: 'Reserved for schedules', pending: 'Pending payout', released: 'Released', refunded: 'Refunded', fees: 'Fees' }[kind] ?? kind;
+  if (name.startsWith(`pouch:${MAIN_POUCH_ID}:`)) return 'Your Pouch';
+  return { unscheduled: 'Pocket balance', reserved: 'Reserved for schedules', pending: 'Pending payout', released: 'Released', refunded: 'Refunded', fees: 'Fees' }[kind] ?? kind;
 };
 
 export { account };

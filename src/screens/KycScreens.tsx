@@ -25,7 +25,7 @@ export function KycIntroScreen() {
   return (
     <ScreenShell
       title={verified ? 'Identity verified' : 'Verify your identity'}
-      subtitle={verified ? 'You can deposit into your Pouches.' : 'Required before you can deposit. It takes about a minute.'}
+      subtitle={verified ? 'You can add money to your Pouch.' : 'Required before you can add money. It takes about a minute.'}
       onBack={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)'))}
       hero={
         <GlassHero>

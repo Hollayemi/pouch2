@@ -5,6 +5,7 @@ import {
   confirmDeposit as engineConfirmDeposit,
   createPouch as engineCreatePouch,
   failDeposit as engineFailDeposit,
+  fundPocket as engineFundPocket,
   initiateDeposit as engineInitiateDeposit,
   markAllNotificationsRead,
   markNotificationRead,
@@ -35,9 +36,12 @@ type Store = {
   submitKyc: (input: { idType: 'BVN' | 'NIN'; idNumber: string }) => Promise<Result<{ verified: boolean; reason?: string }>>;
   addBankAccount: (input: { bankName: string; bankCode: string; accountNumber: string; accountName: string }) => Result<string>;
   createPouch: (input: { name: string; category: string }) => Result<string>;
-  initiateDeposit: (input: { pouchId: string; amountKobo: number; method: DepositMethod }) => Result<string>;
+  /** Deposits fund the Pouch only. */
+  initiateDeposit: (input: { amountKobo: number; method: DepositMethod }) => Result<string>;
   confirmDeposit: (providerReference: string) => Result<{ credited: boolean }>;
   failDeposit: (providerReference: string, reason: string) => Result;
+  /** Allocates money from the Pouch to a pocket. The only way a pocket is funded. */
+  fundPocket: (input: { pouchId: string; amountKobo: number }) => Result<string>;
   activateAllocation: (input: AllocationInput) => Result<string>;
   submitRefund: (input: { pouchId: string; allocationId?: string; amountKobo: number; reason: RefundReason; details: string }) => Result<string>;
   markRead: (id: string) => void;
@@ -136,6 +140,7 @@ export function PouchStoreProvider({ children }: { children: ReactNode }) {
       initiateDeposit: (input) => run((s, at) => engineInitiateDeposit(s, input, at)),
       confirmDeposit: (providerReference) => run((s, at) => engineConfirmDeposit(s, providerReference, at)),
       failDeposit: (providerReference, reason) => run((s, at) => engineFailDeposit(s, providerReference, reason, at)),
+      fundPocket: (input) => run((s, at) => engineFundPocket(s, input, at)),
       activateAllocation: (input) => run((s, at) => engineActivate(s, input, at)),
       submitRefund: (input) => run((s, at) => engineSubmitRefund(s, input, at)),
       markRead: (id) => commit(markNotificationRead(stateRef.current, id, nowMs())),

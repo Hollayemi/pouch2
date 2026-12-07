@@ -3,6 +3,7 @@ import {
   addBankAccount,
   confirmDeposit,
   createPouch,
+  fundPocket,
   initiateDeposit,
   runBackground,
   setKycResult,
@@ -31,28 +32,37 @@ export function buildDemoState(now: number): AppState {
   s = must(setKycResult(s, { verified: true }, now - 14 * DAY + 3_600_000)).state;
   s = must(addBankAccount(s, { bankName: 'GTBank', bankCode: '058', accountNumber: '0123456784', accountName: 'ADEBAYO TUNDE' }, now - 13 * DAY)).state;
 
-  const pouches: Record<string, string> = {};
+  const pockets: Record<string, string> = {};
   for (const [key, name, category] of [['rent', 'Monthly Rent', 'Rent'], ['feeding', 'Campus Feeding', 'Feeding'], ['transport', 'Work Transport', 'Transport']] as const) {
     const created = must(createPouch(s, { name, category }, now - 12 * DAY));
     s = created.state;
-    pouches[key] = created.value;
+    pockets[key] = created.value;
   }
 
-  const deposit = (pouchKey: string, amountNaira: number, method: 'bank_transfer' | 'card', at: number) => {
-    const started = must(initiateDeposit(s, { pouchId: pouches[pouchKey], amountKobo: amountNaira * 100, method }, at));
+  // Money always arrives in the Pouch first, then is allocated to a pocket.
+  const deposit = (amountNaira: number, method: 'bank_transfer' | 'card', at: number) => {
+    const started = must(initiateDeposit(s, { amountKobo: amountNaira * 100, method }, at));
     s = started.state;
     const providerReference = s.deposits.find((d) => d.id === started.value)!.providerReference;
     s = must(confirmDeposit(s, providerReference, at + 90_000)).state;
   };
-  deposit('transport', 60_000, 'bank_transfer', now - 10 * DAY);
-  deposit('feeding', 30_000, 'card', now - 9 * DAY);
-  deposit('rent', 250_000, 'bank_transfer', now - 8 * DAY);
+  const allocate = (pocketKey: string, amountNaira: number, at: number) => {
+    s = must(fundPocket(s, { pouchId: pockets[pocketKey], amountKobo: amountNaira * 100 }, at)).state;
+  };
+  deposit(60_000, 'bank_transfer', now - 10 * DAY);
+  allocate('transport', 60_000, now - 10 * DAY + 600_000);
+  deposit(30_000, 'card', now - 9 * DAY);
+  allocate('feeding', 30_000, now - 9 * DAY + 600_000);
+  deposit(250_000, 'bank_transfer', now - 8 * DAY);
+  allocate('rent', 250_000, now - 8 * DAY + 600_000);
+  // Left in the Pouch on purpose, so the demo shows money waiting to be allocated.
+  deposit(45_000, 'bank_transfer', now - 1 * DAY);
 
   const destination = s.bankAccounts[0].id;
   const today = lagosDateKey(now);
 
   s = must(activateAllocation(s, {
-    pouchId: pouches.transport,
+    pouchId: pockets.transport,
     amountKobo: 37_500 * 100,
     frequency: 'daily',
     pattern: 'weekdays_only',
@@ -64,7 +74,7 @@ export function buildDemoState(now: number): AppState {
   }, now - 6 * DAY)).state;
 
   s = must(activateAllocation(s, {
-    pouchId: pouches.feeding,
+    pouchId: pockets.feeding,
     amountKobo: 20_000 * 100,
     frequency: 'daily',
     pattern: 'every_day',

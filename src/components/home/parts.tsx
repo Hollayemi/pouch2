@@ -1,4 +1,4 @@
-import { ChevronRight, Eye, EyeOff, Lock, Plus } from 'lucide-react-native';
+import { ArrowRightLeft, ChevronRight, Eye, EyeOff, Lock, Plus } from 'lucide-react-native';
 import { useEffect } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Animated, { Easing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -7,6 +7,7 @@ import type { IconType } from '../../types';
 import { tap, usePressScale } from '../glass/Buttons';
 import { GlassSurface } from '../glass/GlassSurface';
 import { Gradient } from '../glass/Gradient';
+import { Doodle } from '../kit/Doodle';
 import { ProgressBar, StatusPill, tabular, type Tone } from '../kit/kit';
 import { Breathe, Sheen } from './PouchCard';
 
@@ -34,14 +35,15 @@ type HeroBalanceCardProps = {
   hidden: boolean;
   onToggleHidden: () => void;
   onAddMoney: () => void;
+  onAllocate: () => void;
 };
 
 /** The one glass card on the page: soft diagonal bloom, a slow sheen, and a gentle breathing float. */
-export function HeroBalanceCard({ balance, caption, hidden, onToggleHidden, onAddMoney }: HeroBalanceCardProps) {
+export function HeroBalanceCard({ balance, caption, hidden, onToggleHidden, onAddMoney, onAllocate }: HeroBalanceCardProps) {
   const press = usePressScale(0.96);
   return (
     <Breathe amplitude={3} tilt={0}>
-      <GlassSurface radius={32} scheme="light" tint="rgba(255,255,255,0.10)" className="h-[196px] justify-between p-5">
+      <GlassSurface radius={32} scheme="light" tint="rgba(255,255,255,0.10)" className="h-[182px] justify-between p-5">
         <Gradient
           pointerEvents="none"
           colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.36)', 'rgba(255,255,255,0)']}
@@ -54,14 +56,14 @@ export function HeroBalanceCard({ balance, caption, hidden, onToggleHidden, onAd
 
         <View className="flex-row items-center justify-between">
           <View className="flex-row items-center gap-2">
-            <Text className="text-[16px] font-medium text-white/75">Held in Pouches</Text>
+            <Text className="text-[16px] font-medium text-white/75">Your Pouch</Text>
             <Pressable accessibilityRole="button" accessibilityLabel={hidden ? 'Show balance' : 'Hide balance'} onPress={onToggleHidden} hitSlop={10} className="active:opacity-60">
               {hidden ? <EyeOff size={18} color="rgba(255,255,255,0.8)" /> : <Eye size={18} color="rgba(255,255,255,0.8)" />}
             </Pressable>
           </View>
           <AnimatedPressable
             accessibilityRole="button"
-            accessibilityLabel="Add money"
+            accessibilityLabel="Add money to your Pouch"
             onPress={() => {
               tap();
               onAddMoney();
@@ -77,16 +79,22 @@ export function HeroBalanceCard({ balance, caption, hidden, onToggleHidden, onAd
           </AnimatedPressable>
         </View>
 
-        <View>
-          <Text className="text-[40px] font-bold leading-[46px] tracking-tight text-white" style={tabular}>
-            {hidden ? MASK : balance}
-          </Text>
-          <View className="mt-1 flex-row items-center gap-1.5">
-            <Lock size={13} color="rgba(255,255,255,0.85)" strokeWidth={2.6} />
-            <Text className="text-[13px] font-medium text-white/85" style={tabular}>
-              {hidden ? MASK : caption}
+        <View className="flex-row items-end justify-between gap-3">
+          <View className="flex-1">
+            <Text className="text-[38px] font-bold leading-[44px] tracking-tight text-white" style={tabular} numberOfLines={1} adjustsFontSizeToFit>
+              {hidden ? MASK : balance}
             </Text>
+            <View className="mt-1 flex-row items-center gap-1.5">
+              <Lock size={13} color="rgba(255,255,255,0.85)" strokeWidth={2.6} />
+              <Text className="text-[13px] font-medium text-white/85" style={tabular}>
+                {hidden ? MASK : caption}
+              </Text>
+            </View>
           </View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Allocate to a pocket" onPress={() => { tap(); onAllocate(); }} hitSlop={6} className="h-10 flex-row items-center gap-1.5 rounded-[20px] bg-white px-3.5 active:bg-white/85">
+            <ArrowRightLeft size={15} color="#080D1C" strokeWidth={2.6} />
+            <Text className="text-[14px] font-semibold text-night-950">Allocate</Text>
+          </Pressable>
         </View>
       </GlassSurface>
     </Breathe>
@@ -184,7 +192,7 @@ export function NextReleaseCard({ amount, title, detail, status, onPress }: { am
       }}
       onPressIn={press.onPressIn}
       onPressOut={press.onPressOut}
-      style={[press.style, card, { borderRadius: 26, padding: 20, flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }]}
+      style={[press.style, card, { borderRadius: 26, padding: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }]}
     >
       {amount ? (
         <>
@@ -202,13 +210,42 @@ export function NextReleaseCard({ amount, title, detail, status, onPress }: { am
         </>
       ) : (
         <>
-          <View>
+          <View className="flex-1">
             <Text className="text-[22px] font-bold tracking-tight text-night-950">No releases yet</Text>
-            <Text className="mt-0.5 text-[14px] text-[#667085]">Nothing scheduled</Text>
+            <Text className="mt-0.5 text-[14px] leading-5 text-[#667085]">Schedule a pocket and its next release shows up here.</Text>
           </View>
-          <Text className="max-w-[150px] pt-1 text-right text-[13px] leading-[18px] text-[#667085]">Your next release will be shown here</Text>
+          <Doodle name="hourglass" size={58} />
         </>
       )}
+    </AnimatedPressable>
+  );
+}
+
+/* ------------------------- Money waiting in the Pouch --------------------- */
+
+/** Shown when the Pouch holds money that has not been allocated to a pocket yet. */
+export function PouchNudgeCard({ amount, onPress }: { amount: string; onPress: () => void }) {
+  const press = usePressScale(0.985);
+  return (
+    <AnimatedPressable
+      accessibilityRole="button"
+      accessibilityLabel={`${amount} is waiting in your Pouch. Allocate it to a pocket.`}
+      onPress={() => {
+        tap();
+        onPress();
+      }}
+      onPressIn={press.onPressIn}
+      onPressOut={press.onPressOut}
+      style={[press.style, card, { borderRadius: 26, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 14 }]}
+    >
+      <View className="h-[64px] w-[64px] items-center justify-center rounded-[20px] bg-[#EEF3FB]">
+        <Doodle name="moneyBag" size={46} />
+      </View>
+      <View className="flex-1">
+        <Text className="text-[16px] font-semibold tracking-tight text-night-950" style={tabular}>{amount} is waiting</Text>
+        <Text className="text-[13px] leading-[18px] text-[#667085]">Allocate it from your Pouch to a pocket like Feeding or Wifi.</Text>
+      </View>
+      <ChevronRight size={20} color="#080D1C" />
     </AnimatedPressable>
   );
 }

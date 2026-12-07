@@ -1,9 +1,10 @@
 import * as Clipboard from 'expo-clipboard';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { Check, Copy, FileClock } from 'lucide-react-native';
+import { Check, Copy } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { usePouchStore } from '../context/PouchStore';
+import { MAIN_POUCH_ID } from '../domain/ledger';
 import { formatLagosDay, formatLagosFull, lagosParts } from '../domain/lagos';
 import { accountLabel, history, ledgerFor, type HistoryKind } from '../domain/selectors';
 import { Card, Chip, EmptyState, GlassHero, InfoNote, KeyValue, SectionTitle, StatusPill, tabular } from '../components/kit/kit';
@@ -15,6 +16,7 @@ import { formatNaira } from '../utils/money';
 const FILTERS: Array<{ label: string; kinds: HistoryKind[] | null }> = [
   { label: 'All', kinds: null },
   { label: 'Deposits', kinds: ['deposit'] },
+  { label: 'To pockets', kinds: ['funding'] },
   { label: 'Releases', kinds: ['payout'] },
   { label: 'Fees', kinds: ['fee', 'reservation', 'reversal'] },
   { label: 'Refunds', kinds: ['refund'] },
@@ -57,7 +59,7 @@ export function ActivityScreen() {
         {FILTERS.map((f, index) => <Chip key={f.label} label={f.label} selected={filter === index} onPress={() => setFilter(index)} />)}
       </View>
       {groups.length === 0 ? (
-        <EmptyState icon={FileClock} title="Nothing here yet" body="Deposits, releases, fees and refunds will show up here as they happen." />
+        <EmptyState doodle="receipt" title="Nothing here yet" body="Deposits, allocations, releases, fees and refunds will show up here as they happen." />
       ) : (
         groups.map((group) => (
           <View key={group.day} className="gap-2.5">
@@ -113,7 +115,7 @@ export function TransactionDetailScreen() {
       }
     >
       {item.status === 'pending' ? <InfoNote>Pending until the provider verifies it. It is not counted as {item.kind === 'payout' ? 'released' : 'received'} yet.</InfoNote> : null}
-      {release?.status === 'FAILED' ? <InfoNote tone="warn">{release.failureReason} Your money is safe in your Pouch and the release will be retried.</InfoNote> : null}
+      {release?.status === 'FAILED' ? <InfoNote tone="warn">{release.failureReason} Your money is safe in your pocket and the release will be retried.</InfoNote> : null}
       {item.status === 'review' ? <InfoNote tone="warn">Our team is checking this. Your money is safe and nothing will be sent twice.</InfoNote> : null}
 
       <Card padded={false}>
@@ -125,7 +127,7 @@ export function TransactionDetailScreen() {
               {copied ? <Check size={15} color="#0B8574" strokeWidth={3} /> : <Copy size={15} color="#0866CE" />}
             </Pressable>
           </View>
-          <KeyValue label="Pouch" value={item.pouchName} />
+          <KeyValue label={item.pouchId === MAIN_POUCH_ID ? 'Held in' : 'Pocket'} value={item.pouchName} />
           {deposit ? (
             <>
               <KeyValue label="Method" value={deposit.method === 'card' ? 'Debit card' : 'Bank transfer'} />

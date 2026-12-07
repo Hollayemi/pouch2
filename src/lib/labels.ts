@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowUpRight, BookOpen, Bus, House, Lock, Plus, Receipt, ReceiptText, RotateCcw, Smartphone, Undo2, Utensils, WalletCards, Wifi } from 'lucide-react-native';
+import { ArrowDownToLine, ArrowRightLeft, ArrowUpRight, BookOpen, Bus, House, Lock, Plus, Receipt, ReceiptText, RotateCcw, Smartphone, Undo2, Utensils, WalletCards, Wifi } from 'lucide-react-native';
 import type { Tone } from '../components/kit/kit';
 import type { HistoryItem, HistoryKind } from '../domain/selectors';
 import type { PayoutStatus, PouchBalanceState, RefundReason, RefundStatus, ScheduleStatus } from '../domain/types';
@@ -18,8 +18,8 @@ export const POUCH_CATEGORIES: Array<[string, IconType]> = [
 export const categoryIcon = (category: string): IconType => POUCH_CATEGORIES.find(([name]) => name === category)?.[1] ?? WalletCards;
 
 export const BALANCE_STATE: Record<PouchBalanceState, { label: string; tone: Tone }> = {
-  UNFUNDED: { label: 'NO FUNDS HELD', tone: 'neutral' },
-  FUNDED_UNSCHEDULED: { label: 'UNSCHEDULED', tone: 'info' },
+  UNFUNDED: { label: 'EMPTY', tone: 'neutral' },
+  FUNDED_UNSCHEDULED: { label: 'READY TO SCHEDULE', tone: 'info' },
   PARTIALLY_ALLOCATED: { label: 'PARTLY SCHEDULED', tone: 'success' },
   FULLY_ALLOCATED: { label: 'FULLY SCHEDULED', tone: 'success' },
   EXCEPTION: { label: 'NEEDS ATTENTION', tone: 'warn' },
@@ -55,13 +55,14 @@ export const REFUND_STATUS: Record<RefundStatus, { label: string; tone: Tone }> 
 
 export const REFUND_REASONS: Array<{ value: RefundReason; title: string; description: string }> = [
   { value: 'emergency', title: 'Emergency', description: 'An urgent need that cannot wait for the schedule.' },
-  { value: 'sent_in_error', title: 'Deposited in error', description: 'Money went to the wrong Pouch or the wrong amount.' },
+  { value: 'sent_in_error', title: 'Deposited in error', description: 'Money was deposited by mistake or for the wrong amount.' },
   { value: 'legal', title: 'Legally required', description: 'A legal or regulatory reason to return the money.' },
   { value: 'other', title: 'Something else', description: 'Tell us what happened and we will review it.' },
 ];
 
 export const HISTORY_ICON: Record<HistoryKind, IconType> = {
   deposit: ArrowDownToLine,
+  funding: ArrowRightLeft,
   payout: ArrowUpRight,
   fee: Receipt,
   reservation: Lock,
