@@ -1,6 +1,6 @@
 import { ACTIVATION_FEE_KOBO, MAX_PAYOUT_ATTEMPTS, RETRY_AFTER_MS, UPCOMING_NOTICE_MS, VERIFY_AFTER_MS } from './config';
 import { formatKeyShort, formatLagosDateTime, formatLagosTime } from './lagos';
-import { PROVIDER_CLEARING, account, makeRef, nextSeq, pouchBalances, post } from './ledger';
+import { MAIN_POUCH_ID, PROVIDER_CLEARING, account, makeRef, nextSeq, pouchBalances, post } from './ledger';
 import { buildSchedulePreview } from './schedule';
 import type {
   AppNotification,
@@ -85,7 +85,7 @@ export function setKycResult(state: AppState, input: { verified: boolean; reason
   };
   next = audit(next, input.verified ? 'kyc.verified' : 'kyc.rejected', 'user', state.user.id, at);
   next = notify(next, at, input.verified
-    ? { type: 'security', title: 'Identity verified', message: 'You can now deposit money into your Pouches.', link: '/(tabs)' }
+    ? { type: 'security', title: 'Identity verified', message: 'You can now add money to your Pouch.', link: '/(tabs)' }
     : { type: 'security', title: 'Verification needs attention', message: input.reason ?? 'We could not verify your identity. Please try again.', link: '/kyc' });
   return ok(next, undefined);
 }
@@ -118,29 +118,29 @@ export function addBankAccount(state: AppState, input: { bankName: string; bankC
 }
 
 /* -------------------------------------------------------------------------- */
-/* Pouches and deposits                                                        */
+/* Pockets, deposits and funding                                               */
 /* -------------------------------------------------------------------------- */
 
+/** Creates a pocket. It starts empty, and is funded later by allocating money to it from the Pouch. */
 export function createPouch(state: AppState, input: { name: string; category: string }, at: number): Outcome<string> {
   if (!state.user) return fail(state, 'Not signed in.');
   const name = input.name.trim();
-  if (name.length < 2) return fail(state, 'Give your Pouch a name.');
+  if (name.length < 2) return fail(state, 'Give your pocket a name.');
   const [next, pouchId] = id(state, 'pouch');
   const pouch: Pouch = { id: pouchId, userId: state.user.id, name, category: input.category, createdAt: iso(at) };
   return ok(audit({ ...next, pouches: [pouch, ...next.pouches] }, 'pouch.created', 'pouch', pouchId, at), pouchId);
 }
 
-export function initiateDeposit(state: AppState, input: { pouchId: string; amountKobo: number; method: DepositMethod }, at: number): Outcome<string> {
+/** Deposits always go to the user's Pouch. There is deliberately no way to name a pocket here. */
+export function initiateDeposit(state: AppState, input: { amountKobo: number; method: DepositMethod }, at: number): Outcome<string> {
   if (!state.user) return fail(state, 'Not signed in.');
   if (state.user.kycStatus !== 'verified') return fail(state, 'Complete identity verification before depositing.');
-  if (!state.pouches.some((p) => p.id === input.pouchId)) return fail(state, 'Pouch not found.');
   if (!Number.isInteger(input.amountKobo) || input.amountKobo <= 0) return fail(state, 'Enter an amount to deposit.');
 
   const [next, depositId, seq] = id(state, 'dep');
   const deposit: Deposit = {
     id: depositId,
     ref: makeRef('DEP', seq),
-    pouchId: input.pouchId,
     amountKobo: input.amountKobo,
     method: input.method,
     providerReference: `PRV-${(seq * 104729).toString(36).toUpperCase()}`,
@@ -150,7 +150,7 @@ export function initiateDeposit(state: AppState, input: { pouchId: string; amoun
   return ok(audit({ ...next, deposits: [deposit, ...next.deposits] }, 'deposit.initiated', 'deposit', depositId, at, { amountKobo: input.amountKobo }), depositId);
 }
 
-/** Credits a verified deposit exactly once. A duplicate webhook finds it already confirmed and changes nothing. */
+/** Credits a verified deposit to the Pouch exactly once. A duplicate webhook finds it already confirmed and changes nothing. */
 export function confirmDeposit(state: AppState, providerReference: string, at: number): Outcome<{ credited: boolean }> {
   const deposit = state.deposits.find((d) => d.providerReference === providerReference);
   if (!deposit) return fail(state, 'Unknown deposit reference.');
@@ -161,19 +161,49 @@ export function confirmDeposit(state: AppState, providerReference: string, at: n
   const [posted] = post(next, {
     kind: 'DEPOSIT',
     prefix: 'TRX',
-    pouchId: deposit.pouchId,
+    pouchId: MAIN_POUCH_ID,
     at: iso(at),
     memo: `Deposit ${deposit.ref}`,
     relatedId: deposit.id,
     lines: [
       { account: PROVIDER_CLEARING, amountKobo: -deposit.amountKobo },
-      { account: account(deposit.pouchId, 'unscheduled'), amountKobo: deposit.amountKobo },
+      { account: account(MAIN_POUCH_ID, 'unscheduled'), amountKobo: deposit.amountKobo },
     ],
   });
   next = audit(posted, 'deposit.confirmed', 'deposit', deposit.id, at);
-  const pouch = next.pouches.find((p) => p.id === deposit.pouchId);
-  next = notify(next, at, { type: 'deposit', title: 'Deposit received', message: `${money(deposit.amountKobo)} was added to ${pouch?.name ?? 'your Pouch'}. It stays unscheduled until you allocate it.`, link: `/deposits/${deposit.id}` });
+  next = notify(next, at, { type: 'deposit', title: 'Deposit received', message: `${money(deposit.amountKobo)} was added to your Pouch. Allocate it to a pocket when you are ready.`, link: `/deposits/${deposit.id}` });
   return ok(next, { credited: true });
+}
+
+/**
+ * Allocates money from the Pouch into one pocket. This is the only way a pocket receives money.
+ * Validated against the latest ledger and applied in one balanced transaction, so the same naira cannot be
+ * allocated twice.
+ */
+export function fundPocket(state: AppState, input: { pouchId: string; amountKobo: number }, at: number): Outcome<string> {
+  if (!state.user) return fail(state, 'Not signed in.');
+  if (state.user.kycStatus !== 'verified') return fail(state, 'Complete identity verification first.');
+  const pocket = state.pouches.find((p) => p.id === input.pouchId);
+  if (!pocket) return fail(state, 'Choose a pocket to allocate to.');
+  if (!Number.isInteger(input.amountKobo) || input.amountKobo <= 0) return fail(state, 'Enter an amount to allocate.');
+  const available = pouchBalances(state, MAIN_POUCH_ID).unscheduledKobo;
+  if (input.amountKobo > available) return fail(state, `Your Pouch holds ${money(available)}. Add money to it first, or allocate less.`);
+
+  const [next, ref] = post(state, {
+    kind: 'POCKET_FUNDING',
+    prefix: 'ALC',
+    pouchId: pocket.id,
+    at: iso(at),
+    memo: `Allocated from Pouch to ${pocket.name}`,
+    relatedId: pocket.id,
+    lines: [
+      { account: account(MAIN_POUCH_ID, 'unscheduled'), amountKobo: -input.amountKobo },
+      { account: account(pocket.id, 'unscheduled'), amountKobo: input.amountKobo },
+    ],
+  });
+  let updated = audit(next, 'pocket.funded', 'pouch', pocket.id, at, { amountKobo: input.amountKobo });
+  updated = notify(updated, at, { type: 'pocket_funding', title: 'Pocket funded', message: `${money(input.amountKobo)} moved from your Pouch to ${pocket.name}. Schedule it to set when it is released.`, link: `/pouches/${pocket.id}` });
+  return ok(updated, ref.ref);
 }
 
 export function failDeposit(state: AppState, providerReference: string, reason: string, at: number): Outcome {
@@ -211,12 +241,12 @@ export function activateAllocation(state: AppState, input: AllocationInput, nowM
   if (!user) return fail(state, 'Not signed in.');
   if (user.kycStatus !== 'verified') return fail(state, 'Complete identity verification first.');
   if (!input.consented) return fail(state, 'Confirm that you understand the schedule is fixed once activated.');
-  if (!state.pouches.some((p) => p.id === input.pouchId)) return fail(state, 'Pouch not found.');
+  if (!state.pouches.some((p) => p.id === input.pouchId)) return fail(state, 'Pocket not found.');
   const destination = state.bankAccounts.find((b) => b.id === input.destinationAccountId);
   if (!destination || destination.verificationStatus !== 'verified') return fail(state, 'Choose a verified payout account.');
 
   const balances = pouchBalances(state, input.pouchId);
-  if (input.amountKobo + ACTIVATION_FEE_KOBO > balances.unscheduledKobo) return fail(state, 'This is more than your unscheduled balance allows, once the activation fee is included.');
+  if (input.amountKobo + ACTIVATION_FEE_KOBO > balances.unscheduledKobo) return fail(state, 'This is more than this pocket holds, once the activation fee is included. Allocate more to the pocket first.');
 
   const preview = buildSchedulePreview(input, nowMs, { unscheduledKobo: balances.unscheduledKobo });
   if (preview.errors.length) return fail(state, preview.errors[0]);
@@ -291,7 +321,7 @@ export function activateAllocation(state: AppState, input: AllocationInput, nowM
   next = notify(next, nowMs, {
     type: 'schedule',
     title: 'Schedule activated',
-    message: `${money(input.amountKobo)} from ${pouch?.name ?? 'your Pouch'} will be released in ${input.releaseCount} payments from ${formatKeyShort(allocation.startDate)}.`,
+    message: `${money(input.amountKobo)} from ${pouch?.name ?? 'your pocket'} will be released in ${input.releaseCount} payments from ${formatKeyShort(allocation.startDate)}.`,
     link: `/allocations/${allocationId}`,
   });
   return ok(next, allocationId);
@@ -379,7 +409,7 @@ function failPayout(state: AppState, release: Release, now: number, reason: stri
   return notify(next, now, {
     type: 'payout',
     title: 'Release did not go through',
-    message: `${money(release.amountKobo)} is safe in your Pouch. We will try again shortly.`,
+    message: `${money(release.amountKobo)} is safe in your pocket. We will try again shortly.`,
     link: `/transactions/${release.payoutRef}`,
   });
 }
@@ -417,7 +447,7 @@ export function runBackground(state: AppState, now: number, opts: { fast?: boole
     const current = next.releases.find((r) => r.id === release.id)!;
     if (next.sim.failNextPayout) {
       next = { ...next, sim: { ...next.sim, failNextPayout: false } };
-      next = failPayout(next, current, now, 'The bank could not be reached. No money has left your Pouch.');
+      next = failPayout(next, current, now, 'The bank could not be reached. No money has left your pocket.');
     } else {
       next = settlePayout(next, current, now);
     }
@@ -442,7 +472,7 @@ export function runBackground(state: AppState, now: number, opts: { fast?: boole
     if (own.length && own.every((r) => r.status === 'SUCCESSFUL')) {
       next = { ...next, allocations: next.allocations.map((a) => (a.id === allocation.id ? { ...a, status: 'COMPLETED' } : a)) };
       const pouch = next.pouches.find((p) => p.id === allocation.pouchId);
-      next = notify(next, now, { type: 'completed', title: 'Schedule completed', message: `All ${allocation.releaseCount} releases from ${pouch?.name ?? 'your Pouch'} have been sent.`, link: `/allocations/${allocation.id}` });
+      next = notify(next, now, { type: 'completed', title: 'Schedule completed', message: `All ${allocation.releaseCount} releases from ${pouch?.name ?? 'your pocket'} have been sent.`, link: `/allocations/${allocation.id}` });
     } else if (hasReview && allocation.status === 'ACTIVE') {
       next = { ...next, allocations: next.allocations.map((a) => (a.id === allocation.id ? { ...a, status: 'EXCEPTION' } : a)) };
     }
@@ -462,11 +492,12 @@ export function refundableKobo(state: AppState, pouchId: string, allocationId?: 
   return unscheduled + remaining;
 }
 
+/** A refund can be asked from the Pouch (`MAIN_POUCH_ID`) or from any pocket. */
 export function submitRefund(state: AppState, input: { pouchId: string; allocationId?: string; amountKobo: number; reason: RefundReason; details: string }, at: number): Outcome<string> {
   if (!state.user) return fail(state, 'Not signed in.');
-  if (!state.pouches.some((p) => p.id === input.pouchId)) return fail(state, 'Pouch not found.');
+  if (input.pouchId !== MAIN_POUCH_ID && !state.pouches.some((p) => p.id === input.pouchId)) return fail(state, 'Pocket not found.');
   if (!(input.amountKobo > 0)) return fail(state, 'Enter the amount you need back.');
-  if (input.amountKobo > refundableKobo(state, input.pouchId, input.allocationId)) return fail(state, 'That is more than can be refunded from this Pouch.');
+  if (input.amountKobo > refundableKobo(state, input.pouchId, input.allocationId)) return fail(state, 'That is more than can be refunded from here.');
   if (input.details.trim().length < 10) return fail(state, 'Tell us a little more so we can review your request.');
   const [next, refundId, seq] = id(state, 'rfd');
   const refund: RefundRequest = { id: refundId, ref: makeRef('RFD', seq), ...input, details: input.details.trim(), status: 'SUBMITTED', createdAt: iso(at), updatedAt: iso(at) };

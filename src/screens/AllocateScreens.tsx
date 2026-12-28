@@ -2,14 +2,17 @@ import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { CalendarCheck, CalendarDays, Check, Landmark, Minus, Plus } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { useAllocationDraft } from '../context/AllocationDraft';
-import { usePouchStore } from '../context/PouchStore';
+import { getErrorMessage } from '../redux/config/errors';
+import { useAllocationDraft, useNow } from '../redux/hooks';
+import { useListBankAccountsQuery } from '../redux/slices/bankApi';
+import { useGetPocketQuery } from '../redux/slices/pocketsApi';
+import { useActivateScheduleMutation, useGetScheduleQuery, usePreviewScheduleQuery } from '../redux/slices/schedulesApi';
+import type { SchedulePreview } from '../domain/schedule';
+import { useFlows } from '../lib/flows';
 import { ACTIVATION_FEE_KOBO, MAX_RELEASES } from '../domain/config';
 import { formatKeyLong, formatLagosDateTime, formatKeyShort, formatTimeKey12, isWeekendKey, lagosDateKey, nextWeekdayKey } from '../domain/lagos';
-import { pouchBalances } from '../domain/ledger';
-import { buildSchedulePreview } from '../domain/schedule';
 import { BlackButton, OutlineButton } from '../components/glass/Buttons';
-import { Card, Chip, GlassHero, InfoNote, KeyValue, MoneyInput, OptionCard, Segmented, SectionTitle, StepIndicator, tabular } from '../components/kit/kit';
+import { Card, Chip, GlassHero, InfoNote, KeyValue, MoneyInput, OptionCard, Segmented, SectionTitle, Spinner, StepIndicator, tabular } from '../components/kit/kit';
 import { DateField, TimeField } from '../components/kit/pickers';
 import { ScreenShell } from '../components/kit/ScreenShell';
 import { frequencyLabel } from '../lib/labels';
@@ -17,23 +20,32 @@ import { formatNaira } from '../utils/money';
 
 const TOTAL = 4;
 
+const EMPTY_PREVIEW: SchedulePreview = { releases: [], firstDate: null, lastDate: null, smallestKobo: 0, largestKobo: 0, feeKobo: 0, errors: [] };
+
 /** Everything a step needs: the Pouch, its balances, the draft and a live preview computed by the domain layer. */
 function useWizard() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { state, now } = usePouchStore();
+  const now = useNow();
   const { draft, update, start } = useAllocationDraft();
-  const pouch = state.pouches.find((p) => p.id === id);
-  const balances = pouch ? pouchBalances(state, pouch.id) : null;
-  const verifiedBanks = state.bankAccounts.filter((b) => b.verificationStatus === 'verified');
+  const pocketQuery = useGetPocketQuery(id);
+  const banksQuery = useListBankAccountsQuery();
+  const pouch = pocketQuery.data?.data.pocket;
+  const balances = pocketQuery.data?.data.balances ?? null;
+  const bankAccounts = banksQuery.data?.data.accounts ?? [];
+  const verifiedBanks = bankAccounts.filter((b) => b.verificationStatus === 'verified');
   const amountKobo = Number(draft.amount || 0) * 100;
   const maxKobo = balances ? Math.max(0, Math.floor((balances.unscheduledKobo - ACTIVATION_FEE_KOBO) / 100) * 100) : 0;
-  const preview = buildSchedulePreview(
-    { amountKobo, frequency: draft.frequency, pattern: draft.pattern, releaseCount: draft.releaseCount, startDate: draft.startDate, releaseTime: draft.releaseTime },
-    now,
-    { unscheduledKobo: balances?.unscheduledKobo },
+
+  // The server owns the rules (dates, splitting, fee), so the preview is a query. While a new answer is on
+  // its way the last one stays on screen, so typing never flashes an empty list.
+  const previewQuery = usePreviewScheduleQuery(
+    { pocketId: id, amountKobo, frequency: draft.frequency, pattern: draft.pattern, releaseCount: draft.releaseCount, startDate: draft.startDate, releaseTime: draft.releaseTime },
+    { skip: !pouch },
   );
-  return { router, id, state, now, pouch, balances, draft, update, start, verifiedBanks, amountKobo, maxKobo, preview };
+  const preview: SchedulePreview = previewQuery.data?.data ?? EMPTY_PREVIEW;
+  const loading = !pocketQuery.data && pocketQuery.isLoading;
+  return { router, id, now, pouch, balances, draft, update, start, verifiedBanks, bankAccounts, amountKobo, maxKobo, preview, loading };
 }
 
 const Hero = ({ step, label, children }: { step: number; label: string; children: React.ReactNode }) => (
@@ -43,9 +55,10 @@ const Hero = ({ step, label, children }: { step: number; label: string; children
   </View>
 );
 
-/* Step 1: how much of the unscheduled balance to allocate (FR-006) */
+/* Step 1: how much of the pocket's balance to schedule (FR-006) */
 export function AllocateAmountScreen() {
   const w = useWizard();
+  const { startFunding } = useFlows();
   const started = useRef(false);
 
   useEffect(() => {
@@ -54,6 +67,7 @@ export function AllocateAmountScreen() {
     w.start(w.pouch.id, w.verifiedBanks[0]?.id ?? '', w.now);
   }, [w.pouch]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  if (w.loading) return <Spinner label="Loading…" />;
   if (!w.pouch || !w.balances) return <Redirect href="/(tabs)/pouches" />;
   const over = w.amountKobo > w.maxKobo;
   const remainder = Math.max(0, w.balances.unscheduledKobo - w.amountKobo - (w.amountKobo > 0 ? ACTIVATION_FEE_KOBO : 0));
@@ -66,13 +80,14 @@ export function AllocateAmountScreen() {
       onBack={() => w.router.back()}
       hero={
         <Hero step={1} label="Amount">
-          <Text className="text-[14px] font-medium text-white/75">Unscheduled balance</Text>
+          <Text className="text-[14px] font-medium text-white/75">In this pocket</Text>
           <Text className="mt-1 text-[36px] font-bold leading-[42px] tracking-tight text-white" style={tabular}>{formatNaira(w.balances.unscheduledKobo)}</Text>
         </Hero>
       }
-      footer={<BlackButton label="Continue" disabled={w.amountKobo <= 0 || over} onPress={() => w.router.push({ pathname: '/pouches/[id]/allocate/pattern', params: { id: w.pouch!.id } })} />}
+      footer={w.maxKobo <= 0 ? <BlackButton label="Allocate to this pocket" onPress={() => startFunding(w.pouch!.id)} /> : <BlackButton label="Continue" disabled={w.amountKobo <= 0 || over} onPress={() => w.router.push({ pathname: '/pouches/[id]/allocate/pattern', params: { id: w.pouch!.id } })} />}
     >
-      <MoneyInput value={w.draft.amount} onChangeText={(amount) => w.update({ amount })} error={over ? `You can schedule up to ${formatNaira(w.maxKobo)}.` : undefined} autoFocus />
+      {w.maxKobo <= 0 ? <InfoNote tone="warn">This pocket does not hold enough to schedule yet. Allocate money to it from your Pouch first.</InfoNote> : null}
+      <MoneyInput value={w.draft.amount} onChangeText={(amount) => w.update({ amount })} error={over && w.maxKobo > 0 ? `You can schedule up to ${formatNaira(w.maxKobo)}.` : undefined} autoFocus />
       <View className="flex-row flex-wrap gap-2">
         {[0.25, 0.5, 0.75].map((f) => <Chip key={f} label={`${f * 100}%`} onPress={() => pct(f)} />)}
         <Chip label="Max" onPress={() => pct(1)} />
@@ -80,9 +95,9 @@ export function AllocateAmountScreen() {
       <Card>
         <KeyValue label="Scheduled now" value={formatNaira(w.amountKobo)} />
         <KeyValue label="Activation fee" value={w.amountKobo > 0 ? formatNaira(ACTIVATION_FEE_KOBO) : '₦0'} />
-        <KeyValue label="Stays unscheduled" value={formatNaira(remainder)} strong last />
+        <KeyValue label="Stays in pocket" value={formatNaira(remainder)} strong last />
       </Card>
-      <InfoNote>You can schedule part of your balance now and the rest later, as separate schedules.</InfoNote>
+      <InfoNote>You can schedule part of this pocket now and the rest later, as separate schedules.</InfoNote>
     </ScreenShell>
   );
 }
@@ -90,6 +105,7 @@ export function AllocateAmountScreen() {
 /* Step 2: frequency, release days and number of releases (FR-008, FR-009) */
 export function AllocatePatternScreen() {
   const w = useWizard();
+  if (w.loading) return <Spinner label="Loading…" />;
   if (!w.pouch) return <Redirect href="/(tabs)/pouches" />;
   const presets = w.draft.frequency === 'daily' ? [5, 10, 20, 30] : [4, 8, 12, 26];
   const setCount = (n: number) => w.update({ releaseCount: Math.max(1, Math.min(MAX_RELEASES, n)) });
@@ -102,7 +118,7 @@ export function AllocatePatternScreen() {
       onBack={() => w.router.back()}
       hero={
         <Hero step={2} label="Release days">
-          <Text className="text-[14px] font-medium text-white/75">Allocating</Text>
+          <Text className="text-[14px] font-medium text-white/75">Scheduling</Text>
           <Text className="mt-1 text-[36px] font-bold leading-[42px] tracking-tight text-white" style={tabular}>{formatNaira(w.amountKobo)}</Text>
         </Hero>
       }
@@ -152,6 +168,7 @@ export function AllocateTimingScreen() {
     if (!w.draft.destinationAccountId && w.verifiedBanks[0]) w.update({ destinationAccountId: w.verifiedBanks[0].id });
   }, [weekdays, w.draft.startDate, w.draft.destinationAccountId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  if (w.loading) return <Spinner label="Loading…" />;
   if (!w.pouch) return <Redirect href="/(tabs)/pouches" />;
   const first = w.preview.releases[0];
   const blocked = w.preview.errors.length > 0 || !w.draft.destinationAccountId;
@@ -194,20 +211,25 @@ export function AllocateTimingScreen() {
 /* Step 4: preview every release, disclose the fee, and ask for explicit confirmation (FR-008, FR-017) */
 export function AllocatePreviewScreen() {
   const w = useWizard();
-  const { activateAllocation } = usePouchStore();
+  const [activateSchedule, { isLoading: activating }] = useActivateScheduleMutation();
   const [consented, setConsented] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState<string>();
+  if (w.loading) return <Spinner label="Loading…" />;
   if (!w.pouch || !w.balances) return <Redirect href="/(tabs)/pouches" />;
-  const bank = w.state.bankAccounts.find((b) => b.id === w.draft.destinationAccountId);
+  const bank = w.bankAccounts.find((b) => b.id === w.draft.destinationAccountId);
   const p = w.preview;
   const list = showAll ? p.releases : p.releases.slice(0, 5);
   const after = Math.max(0, w.balances.unscheduledKobo - w.amountKobo - ACTIVATION_FEE_KOBO);
 
-  const activate = () => {
-    const result = activateAllocation({ pouchId: w.pouch!.id, amountKobo: w.amountKobo, frequency: w.draft.frequency, pattern: w.draft.pattern, releaseCount: w.draft.releaseCount, startDate: w.draft.startDate, releaseTime: w.draft.releaseTime, destinationAccountId: w.draft.destinationAccountId, consented });
-    if (!result.ok) return setError(result.error);
-    w.router.replace({ pathname: '/pouches/[id]/allocate/done', params: { id: w.pouch!.id, allocationId: result.value } });
+  const activate = async () => {
+    if (activating) return;
+    try {
+      const { data } = await activateSchedule({ pocketId: w.pouch!.id, amountKobo: w.amountKobo, frequency: w.draft.frequency, pattern: w.draft.pattern, releaseCount: w.draft.releaseCount, startDate: w.draft.startDate, releaseTime: w.draft.releaseTime, destinationAccountId: w.draft.destinationAccountId, consented }).unwrap();
+      w.router.replace({ pathname: '/pouches/[id]/allocate/done', params: { id: w.pouch!.id, allocationId: data.allocationId } });
+    } catch (e) {
+      setError(getErrorMessage(e));
+    }
   };
 
   return (
@@ -221,11 +243,11 @@ export function AllocatePreviewScreen() {
           <Text className="mt-1 text-[36px] font-bold leading-[42px] tracking-tight text-white" style={tabular}>{formatNaira(p.largestKobo)}</Text>
         </Hero>
       }
-      footer={<BlackButton label="Activate schedule" disabled={!consented || p.errors.length > 0} onPress={activate} />}
+      footer={<BlackButton label="Activate schedule" disabled={!consented || p.errors.length > 0 || activating} onPress={activate} />}
     >
       <Card padded={false}>
         <View className="px-4 pt-1">
-          <KeyValue label="Allocation" value={formatNaira(w.amountKobo)} strong />
+          <KeyValue label="Scheduled amount" value={formatNaira(w.amountKobo)} strong />
           <KeyValue label="Schedule" value={frequencyLabel(w.draft.frequency, w.draft.pattern)} />
           <KeyValue label="First release" value={p.firstDate ? formatKeyLong(p.firstDate) : ''} />
           <KeyValue label="Last release" value={p.lastDate ? formatKeyLong(p.lastDate) : ''} />
@@ -237,11 +259,11 @@ export function AllocatePreviewScreen() {
       <View className="gap-2.5">
         <SectionTitle title="Fees" />
         <Card>
-          <KeyValue label="Allocation (your money)" value={formatNaira(w.amountKobo)} />
+          <KeyValue label="Scheduled amount (your money)" value={formatNaira(w.amountKobo)} />
           <KeyValue label="Activation fee" value={formatNaira(ACTIVATION_FEE_KOBO)} />
-          <KeyValue label="Unscheduled after" value={formatNaira(after)} strong last />
+          <KeyValue label="Left in pocket after" value={formatNaira(after)} strong last />
         </Card>
-        <Text className="px-1 text-[12.5px] leading-[18px] text-[#8793A8]">The fee is charged once, separately, from your unscheduled balance. It never reduces your scheduled releases. Placeholder pricing until partner rates are confirmed.</Text>
+        <Text className="px-1 text-[12.5px] leading-[18px] text-[#8793A8]">The fee is charged once, separately, from this pocket's balance. It never reduces your scheduled releases. Placeholder pricing until partner rates are confirmed.</Text>
       </View>
 
       <View className="gap-2.5">
@@ -278,11 +300,13 @@ export function AllocatePreviewScreen() {
 export function AllocateDoneScreen() {
   const router = useRouter();
   const { id, allocationId } = useLocalSearchParams<{ id: string; allocationId: string }>();
-  const { state, now } = usePouchStore();
-  const allocation = state.allocations.find((a) => a.id === allocationId);
-  const bank = allocation && state.bankAccounts.find((b) => b.id === allocation.destinationAccountId);
-  const first = state.releases.filter((r) => r.allocationId === allocationId).sort((a, b) => a.index - b.index)[0];
-  if (!allocation) return <Redirect href="/(tabs)" />;
+  const now = useNow();
+  const query = useGetScheduleQuery(allocationId);
+  const detail = query.data?.data;
+  if (!detail && query.isLoading) return <Spinner label="Loading…" />;
+  if (!detail) return <Redirect href="/(tabs)" />;
+  const { allocation, destination: bank } = detail;
+  const first = detail.progress.releases[0];
 
   return (
     <ScreenShell
@@ -300,7 +324,7 @@ export function AllocateDoneScreen() {
       footer={
         <>
           <BlackButton label="View schedule" onPress={() => router.replace({ pathname: '/allocations/[id]', params: { id: allocation.id } })} />
-          <OutlineButton label="Back to Pouch" onPress={() => router.dismissTo({ pathname: '/pouches/[id]', params: { id } })} />
+          <OutlineButton label="Back to pocket" onPress={() => router.dismissTo({ pathname: '/pouches/[id]', params: { id } })} />
         </>
       }
     >
@@ -311,7 +335,7 @@ export function AllocateDoneScreen() {
           <KeyValue label="Send to" value={bank ? `${bank.bankName} •••• ${bank.accountNumber.slice(-4)}` : ''} last />
         </View>
       </Card>
-      <InfoNote tone="success">We will notify you before each release and when it is sent. Money you deposit later stays unscheduled and does not change this schedule.</InfoNote>
+      <InfoNote tone="success">We will notify you before each release and when it is sent. Money you allocate to this pocket later stays unscheduled and does not change this schedule.</InfoNote>
     </ScreenShell>
   );
 }

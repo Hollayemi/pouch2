@@ -1,10 +1,10 @@
 /* Run with: npm run check:domain. Verifies the PRD accounting invariants against the real engine. */
-import { activateAllocation, addBankAccount, confirmDeposit, createPouch, initiateDeposit, namesMatch, reviewRefund, runBackground, setKycResult, startAccount, submitRefund } from './engine';
-import { ledgerImbalance, pouchBalances } from './ledger';
+import { activateAllocation, addBankAccount, confirmDeposit, createPouch, fundPocket, initiateDeposit, namesMatch, reviewRefund, runBackground, setKycResult, startAccount, submitRefund } from './engine';
+import { MAIN_POUCH_ID, ledgerImbalance, mainBalances, pouchBalances } from './ledger';
 import { addDaysToKey, lagosDateKey, lagosToMs } from './lagos';
 import { buildDemoState } from './seed';
 import { buildSchedulePreview, generateReleaseDates, splitAmount } from './schedule';
-import { pouchBalanceState } from './selectors';
+import { history, pouchBalanceState } from './selectors';
 import type { AppState, Outcome } from './types';
 
 let failures = 0;
@@ -24,22 +24,36 @@ s = pouch.state;
 const pid = pouch.value;
 
 // KYC gating
-check('deposit blocked before KYC', !initiateDeposit(s, { pouchId: pid, amountKobo: 10_000_00, method: 'card' }, NOW).ok);
+check('deposit blocked before KYC', !initiateDeposit(s, { amountKobo: 10_000_00, method: 'card' }, NOW).ok);
+check('allocating to a pocket blocked before KYC', !fundPocket(s, { pouchId: pid, amountKobo: 100_00 }, NOW).ok);
 s = must(setKycResult(s, { verified: true }, NOW)).state;
 check('bank account must match identity', !addBankAccount(s, { bankName: 'GTB', bankCode: '058', accountNumber: '0123456781', accountName: 'CHIDINMA OKORO' }, NOW).ok);
 check('name order does not matter', namesMatch('ADEBAYO TUNDE', 'Tunde Adebayo'));
 const bank = must(addBankAccount(s, { bankName: 'GTB', bankCode: '058', accountNumber: '0123456784', accountName: 'ADEBAYO TUNDE' }, NOW));
 s = bank.state;
 
-// Deposits: credited once, no minimum, no scheduling needed
-const dep = must(initiateDeposit(s, { pouchId: pid, amountKobo: 100_000_00, method: 'bank_transfer' }, NOW));
+// Deposits: credited once, to the Pouch, no minimum, no scheduling needed
+const dep = must(initiateDeposit(s, { amountKobo: 100_000_00, method: 'bank_transfer' }, NOW));
 s = dep.state;
 const ref = s.deposits[0].providerReference;
-check('pending deposit is not credited', pouchBalances(s, pid).unscheduledKobo === 0);
+check('pending deposit is not credited', mainBalances(s).unscheduledKobo === 0);
 s = must(confirmDeposit(s, ref, NOW)).state;
 const again = must(confirmDeposit(s, ref, NOW));
 s = again.state;
-check('duplicate webhook credits once', pouchBalances(s, pid).unscheduledKobo === 100_000_00 && again.value.credited === false);
+check('duplicate webhook credits once', mainBalances(s).unscheduledKobo === 100_000_00 && again.value.credited === false);
+check('deposit lands in the Pouch, not in a pocket', mainBalances(s).unscheduledKobo === 100_000_00 && pouchBalances(s, pid).unscheduledKobo === 0);
+check('deposit is recorded against the Pouch in history', history(s).find((h) => h.kind === 'deposit')?.pouchId === MAIN_POUCH_ID);
+
+// Pouch to pocket: the only way a pocket is funded
+check('cannot allocate more than the Pouch holds', !fundPocket(s, { pouchId: pid, amountKobo: 100_000_01 * 100 }, NOW).ok);
+check('cannot allocate nothing', !fundPocket(s, { pouchId: pid, amountKobo: 0 }, NOW).ok);
+check('cannot allocate to a pocket that does not exist', !fundPocket(s, { pouchId: 'pouch_nope', amountKobo: 100_00 }, NOW).ok);
+check('the Pouch is not a valid pocket to allocate to', !fundPocket(s, { pouchId: MAIN_POUCH_ID, amountKobo: 100_00 }, NOW).ok);
+const funding = must(fundPocket(s, { pouchId: pid, amountKobo: 100_000_00 }, NOW));
+s = funding.state;
+check('allocation moves money from the Pouch to the pocket', mainBalances(s).unscheduledKobo === 0 && pouchBalances(s, pid).unscheduledKobo === 100_000_00);
+check('allocation shows in history as a move, not income', history(s).some((h) => h.kind === 'funding' && h.direction === 'neutral' && h.pouchId === pid));
+check('cannot allocate again once the Pouch is empty', !fundPocket(s, { pouchId: pid, amountKobo: 1_00 }, NOW).ok);
 check('funded and unscheduled', pouchBalanceState(s, pid) === 'FUNDED_UNSCHEDULED');
 
 // Allocation: partial, bounded, atomic
@@ -61,9 +75,10 @@ check('combined allocations never exceed funds', pouchBalances(s, pid).unschedul
 
 // Additional deposit leaves active schedules untouched
 const before = JSON.stringify(s.releases);
-const dep2 = must(initiateDeposit(s, { pouchId: pid, amountKobo: 5_000_00, method: 'card' }, NOW));
+const dep2 = must(initiateDeposit(s, { amountKobo: 5_000_00, method: 'card' }, NOW));
 s = must(confirmDeposit(dep2.state, dep2.state.deposits[0].providerReference, NOW)).state;
 check('extra deposit does not change schedules', JSON.stringify(s.releases) === before);
+check('extra deposit waits in the Pouch', mainBalances(s).unscheduledKobo === 5_000_00);
 
 // Calendar rules
 const weekdays = generateReleaseDates({ startDate: '2026-12-04', frequency: 'daily', pattern: 'weekdays_only', count: 6 });
@@ -103,6 +118,9 @@ s = refundable.state;
 check('refund requires review, nothing moves on submit', pouchBalances(s, pid).refundedKobo === 0);
 s = must(reviewRefund(s, refundable.value, 'approve', t)).state;
 check('approved refund executes from unscheduled balance', pouchBalances(s, pid).refundedKobo === 500_00);
+const mainRefund = must(submitRefund(s, { pouchId: MAIN_POUCH_ID, amountKobo: 1_000_00, reason: 'sent_in_error', details: 'Deposited the wrong amount by mistake' }, t));
+s = must(reviewRefund(mainRefund.state, mainRefund.value, 'approve', t)).state;
+check('the Pouch itself can be refunded from', mainBalances(s).unscheduledKobo === 4_000_00 && mainBalances(s).refundedKobo === 1_000_00);
 
 // Ledger
 check('every transaction balances', ledgerImbalance(s) === 0, String(ledgerImbalance(s)));
@@ -111,6 +129,8 @@ check('no negative balances', ['unscheduledKobo', 'reservedKobo', 'pendingPayout
 // Demo seed uses the same rules
 const demo = buildDemoState(Date.now());
 check('demo seed ledger balances', ledgerImbalance(demo) === 0);
+check('demo seed keeps some money in the Pouch', mainBalances(demo).unscheduledKobo > 0);
+check('demo seed funds pockets only through allocations', demo.transactions.filter((tx) => tx.kind === 'POCKET_FUNDING').length === 3);
 check('demo seed has releases sent and upcoming', demo.releases.some((r) => r.status === 'SUCCESSFUL') && demo.releases.some((r) => r.status === 'SCHEDULED'));
 check('demo seed retried a failed payout', demo.releases.some((r) => r.status === 'SUCCESSFUL' && r.attemptCount === 2));
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll domain checks passed');

@@ -1,154 +1,156 @@
 import { useRouter } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import { ArrowUpRight, Building2, CalendarClock, Clock3, Lock, RotateCcw, Wallet } from 'lucide-react-native';
+import { ArrowUpRight, Bell, Clock3, Lock, WalletCards } from 'lucide-react-native';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
-import Animated, { FadeInDown, useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { usePouchStore } from '../context/PouchStore';
-import { totalBalances } from '../domain/ledger';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { formatLagosDateTime } from '../domain/lagos';
-import { allocationProgress, history, nextRelease, setupSteps, unreadCount } from '../domain/selectors';
-import { CollapsingHero, heroMetrics } from '../components/home/CollapsingHero';
-import { ListCard, NextReleaseCard, PouchesRow, ScheduleCard, SetupCard, Tile } from '../components/home/parts';
+import { POLL_MS, useNow } from '../redux/hooks';
+import { useGetOverviewQuery } from '../redux/slices/overviewApi';
+import { GlassIconButton } from '../components/glass/Buttons';
+import { Gradient } from '../components/glass/Gradient';
+import { HeroBalanceCard, ListCard, NextReleaseCard, PouchNudgeCard, ScheduleCard, SetupCard, Tile } from '../components/home/parts';
 import { HistoryRow } from '../components/kit/HistoryRow';
-import { SectionTitle } from '../components/kit/kit';
-import { useScreenFocus } from '../components/kit/useScreenFocus';
+import { EmptyState, QueryGate, SectionTitle } from '../components/kit/kit';
+import { ScreenShell } from '../components/kit/ScreenShell';
 import { useFlows } from '../lib/flows';
 import { PAYOUT_STATUS } from '../lib/labels';
 import { formatNaira } from '../utils/money';
+import { gradients } from '@/theme/colors';
 
 const enter = (index: number) => FadeInDown.delay(60 + index * 70).duration(520);
 
-/** The dashboard. Every figure comes from the ledger, so nothing here can disagree with the transaction history. */
+/**
+ * The dashboard. The greeting and the Pouch balance card are pinned; everything below them scrolls.
+ * Every figure comes from the ledger, so nothing here can disagree with the transaction history.
+ */
 export function HomeScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const scrollY = useSharedValue(0);
-  const onScroll = useAnimatedScrollHandler((event) => {
-    scrollY.value = event.contentOffset.y;
-  });
-  const focused = useScreenFocus();
-  const { state, now } = usePouchStore();
-  const { startDeposit, startAllocation } = useFlows();
+  const now = useNow();
+  const { startDeposit, startFunding, startSchedule } = useFlows();
   const [hidden, setHidden] = useState(false);
+  const { data, isLoading, error, refetch } = useGetOverviewQuery(undefined, { pollingInterval: POLL_MS });
+  const overview = data?.data;
 
-  const totals = totalBalances(state);
-  const steps = setupSteps(state);
+  if (!overview) {
+    return (
+      <ScreenShell title="Home">
+        <QueryGate loading={isLoading} error={error} onRetry={refetch} />
+      </ScreenShell>
+    );
+  }
+
+  const { pouch, pockets, setup: steps, activeSchedules, recent } = overview;
   const doneCount = steps.filter((step) => step.done).length;
   const nextStep = steps.find((step) => !step.done);
-  const upcoming = nextRelease(state);
-  const upcomingAllocation = upcoming && state.allocations.find((a) => a.id === upcoming.allocationId);
-  const pouchName = (id: string) => state.pouches.find((p) => p.id === id)?.name ?? 'Pouch';
-  const activeSchedules = state.allocations.filter((a) => a.status === 'ACTIVE' || a.status === 'EXCEPTION').slice(0, 3);
-  const recent = history(state).slice(0, 4);
+  const upcoming = overview.nextRelease;
+  const waiting = pouch.unscheduledKobo > 0 && overview.pocketCount > 0 && nextStep?.key !== 'allocate';
 
-  const circleActions = [
-    { label: 'Schedule', icon: CalendarClock, onPress: () => startAllocation() },
-    { label: 'Bank', icon: Building2, onPress: () => router.push('/bank') },
-    { label: 'Refunds', icon: RotateCcw, onPress: () => router.push('/refunds') },
-  ];
-  const metrics = heroMetrics(insets.top);
-
-  const initials = (state.user?.fullName ?? 'P').split(' ').map((part) => part[0]).slice(0, 2).join('');
+  const fullName = overview.user.fullName;
+  const [firstName] = (fullName || 'there').split(' ');
+  const initials = (fullName || 'P').split(' ').map((part) => part[0]).slice(0, 2).join('');
 
   const runStep = () => {
     if (!nextStep) return;
     if (nextStep.key === 'deposit') startDeposit();
-    else if (nextStep.key === 'schedule') startAllocation();
+    else if (nextStep.key === 'allocate') startFunding();
+    else if (nextStep.key === 'schedule') startSchedule();
     else router.push(nextStep.route as never);
   };
 
   return (
-    <View className="flex-1 bg-white">
-      {focused && <StatusBar style="light" />}
-      <CollapsingHero
-        scrollY={scrollY}
-        topInset={insets.top}
-        initials={initials}
-        balance={formatNaira(totals.confirmedHeldKobo)}
-        caption={`${formatNaira(totals.unscheduledKobo)} unscheduled`}
-        hidden={hidden}
-        hasUnread={unreadCount(state) > 0}
-        onToggleHidden={() => setHidden((current) => !current)}
-        onProfile={() => router.navigate('/(tabs)/profile')}
-        onNotifications={() => router.push('/notifications')}
-        onAddMoney={() => startDeposit()}
-        circleActions={circleActions}
-      />
-      <Animated.ScrollView
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        bounces={false}
-        overScrollMode="never"
-        contentContainerStyle={{ paddingTop: metrics.expanded + 20, paddingBottom: 28, paddingHorizontal: 18, gap: 14 }}
-        showsVerticalScrollIndicator={false}
-      >
-        <Animated.View entering={enter(0)} style={{ gap: 12 }}>
-          <SectionTitle title="Pouches" action="See all" onAction={() => router.navigate('/(tabs)/pouches')} />
-          <PouchesRow pouches={state.pouches} onNew={() => router.push('/pouches/create')} onOpen={(id) => router.push({ pathname: '/pouches/[id]', params: { id } })} />
-        </Animated.View>
-
-        <Animated.View entering={enter(1)} style={{ gap: 12 }}>
-          <View className="flex-row gap-3">
-            <Tile icon={Wallet} iconColor="#0866CE" label="Unscheduled" value={formatNaira(totals.unscheduledKobo)} hint="Ready to allocate" hidden={hidden} onPress={() => router.navigate('/(tabs)/pouches')} />
-            <Tile icon={Lock} iconColor="#12A594" label="Reserved" value={formatNaira(totals.reservedKobo)} hint="For active schedules" hidden={hidden} onPress={() => router.navigate('/(tabs)/pouches')} />
+    <ScreenShell
+      header={
+        <Animated.View entering={enter(0)} style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22 }}>
+          <Gradient colors={gradients.mint} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} className="h-12 w-12 items-center justify-center rounded-full border-2 border-white/80">
+            <Text className="text-[16px] font-extrabold text-night-950">{initials}</Text>
+          </Gradient>
+          <View className="ml-3 flex-1">
+            {/* <Text className="text-[13px] text-white/70">{greeting(now)},</Text> */}
+            <Text className="text-[22px] font-bold leading-[27px] tracking-tight text-white">{firstName}</Text>
           </View>
-          <View className="flex-row gap-3">
-            <Tile icon={Clock3} iconColor="#A5620A" label="Pending payout" value={formatNaira(totals.pendingPayoutKobo)} hint="Awaiting bank" hidden={hidden} onPress={() => router.navigate('/(tabs)/activity')} />
-            <Tile icon={ArrowUpRight} iconColor="#5B6CFF" label="Released" value={formatNaira(totals.releasedKobo)} hint="Sent to your bank" hidden={hidden} onPress={() => router.navigate('/(tabs)/activity')} />
+          <View>
+            <GlassIconButton icon={Bell} label="Notifications" onPress={() => router.push('/notifications')} />
+            {overview.unreadNotifications > 0 ? <View className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-[#FF6B6B]" /> : null}
           </View>
         </Animated.View>
-
-        {nextStep ? (
-          <Animated.View entering={enter(2)}>
-            <SetupCard done={doneCount} total={steps.length} nextTitle={nextStep.title} nextHint={nextStep.hint} onPress={runStep} />
-          </Animated.View>
-        ) : null}
-
-        <Animated.View entering={enter(3)}>
-          <NextReleaseCard
-            amount={upcoming ? formatNaira(upcoming.amountKobo) : undefined}
-            title={upcoming ? pouchName(upcoming.pouchId) : undefined}
-            detail={upcoming ? formatLagosDateTime(Date.parse(upcoming.scheduledAt), now) : undefined}
-            status={upcoming && upcoming.status !== 'SCHEDULED' ? PAYOUT_STATUS[upcoming.status] : undefined}
-            onPress={upcomingAllocation ? () => router.push({ pathname: '/allocations/[id]', params: { id: upcomingAllocation.id } }) : undefined}
+      }
+      hero={
+        <Animated.View entering={enter(1)}>
+          <HeroBalanceCard
+            balance={formatNaira(pouch.unscheduledKobo)}
+            caption={`${formatNaira(pockets.confirmedHeldKobo)} in pockets`}
+            hidden={hidden}
+            onToggleHidden={() => setHidden((current) => !current)}
+            onAddMoney={() => startDeposit()}
+            onAllocate={() => startFunding()}
           />
         </Animated.View>
+      }
+    >
+      <Animated.View entering={enter(2)} style={{ gap: 12 }}>
+        <View className="flex-row gap-3">
+          <Tile icon={WalletCards} iconColor="#0866CE" label="In pockets" value={formatNaira(pockets.unscheduledKobo)} hint="Ready to schedule" hidden={hidden} onPress={() => router.navigate('/(tabs)/pouches')} />
+          <Tile icon={Lock} iconColor="#12A594" label="Reserved" value={formatNaira(pockets.reservedKobo)} hint="For active schedules" hidden={hidden} onPress={() => router.navigate('/(tabs)/pouches')} />
+        </View>
+        <View className="flex-row gap-3">
+          <Tile icon={Clock3} iconColor="#A5620A" label="Pending payout" value={formatNaira(pockets.pendingPayoutKobo)} hint="Awaiting bank" hidden={hidden} onPress={() => router.navigate('/(tabs)/activity')} />
+          <Tile icon={ArrowUpRight} label="Released" value={formatNaira(pockets.releasedKobo)} hint="Sent to your bank" hidden={hidden} onPress={() => router.navigate('/(tabs)/activity')} />
+        </View>
+      </Animated.View>
 
-        {activeSchedules.length > 0 ? (
-          <Animated.View entering={enter(4)} style={{ gap: 12, marginTop: 6 }}>
-            <SectionTitle title="Active schedules" action="Pouches" onAction={() => router.navigate('/(tabs)/pouches')} />
-            {activeSchedules.map((allocation) => {
-              const progress = allocationProgress(state, allocation.id);
-              return (
-                <ScheduleCard
-                  key={allocation.id}
-                  title={pouchName(allocation.pouchId)}
-                  amount={formatNaira(allocation.allocatedAmountKobo)}
-                  progress={progress.totalKobo ? progress.sentKobo / progress.totalKobo : 0}
-                  summary={`${progress.sentCount} of ${allocation.releaseCount} sent`}
-                  detail={progress.next ? `Next ${formatLagosDateTime(Date.parse(progress.next.scheduledAt), now)}` : 'Finishing up'}
-                  onPress={() => router.push({ pathname: '/allocations/[id]', params: { id: allocation.id } })}
-                />
-              );
-            })}
-          </Animated.View>
-        ) : null}
-
-        <Animated.View entering={enter(5)} style={{ gap: 12, marginTop: 6 }}>
-          <SectionTitle title="Recent transactions" action="View all" onAction={() => router.navigate('/(tabs)/activity')} />
-          {recent.length ? (
-            <ListCard>
-              {recent.map((item, index) => (
-                <HistoryRow key={item.ref} item={item} now={now} last={index === recent.length - 1} onPress={() => router.push({ pathname: '/transactions/[ref]', params: { ref: item.ref } })} />
-              ))}
-            </ListCard>
-          ) : (
-            <Text className="rounded-[26px] border border-[#EDF0F6] bg-white p-5 text-[14px] leading-5 text-[#667085]">Deposits, releases and fees will appear here, each with its own reference.</Text>
-          )}
+      {nextStep ? (
+        <Animated.View entering={enter(3)}>
+          <SetupCard done={doneCount} total={steps.length} nextTitle={nextStep.title} nextHint={nextStep.hint} onPress={runStep} />
         </Animated.View>
-      </Animated.ScrollView>
-    </View>
+      ) : null}
+
+      {waiting ? (
+        <Animated.View entering={enter(3)}>
+          <PouchNudgeCard amount={formatNaira(pouch.unscheduledKobo)} onPress={() => startFunding()} />
+        </Animated.View>
+      ) : null}
+
+      <Animated.View entering={enter(4)}>
+        <NextReleaseCard
+          amount={upcoming ? formatNaira(upcoming.amountKobo) : undefined}
+          title={upcoming?.pocketName}
+          detail={upcoming ? formatLagosDateTime(Date.parse(upcoming.scheduledAt), now) : undefined}
+          status={upcoming && upcoming.status !== 'SCHEDULED' ? PAYOUT_STATUS[upcoming.status] : undefined}
+          onPress={upcoming ? () => router.push({ pathname: '/allocations/[id]', params: { id: upcoming.allocationId } }) : undefined}
+        />
+      </Animated.View>
+
+      {activeSchedules.length > 0 ? (
+        <Animated.View entering={enter(5)} style={{ gap: 12 }}>
+          <SectionTitle title="Active schedules" action="Pockets" onAction={() => router.navigate('/(tabs)/pouches')} />
+          {activeSchedules.map(({ allocation, pocketName, progress }) => {
+            return (
+              <ScheduleCard
+                key={allocation.id}
+                title={pocketName}
+                amount={formatNaira(allocation.allocatedAmountKobo)}
+                progress={progress.totalKobo ? progress.sentKobo / progress.totalKobo : 0}
+                summary={`${progress.sentCount} of ${allocation.releaseCount} sent`}
+                detail={progress.next ? `Next ${formatLagosDateTime(Date.parse(progress.next.scheduledAt), now)}` : 'Finishing up'}
+                onPress={() => router.push({ pathname: '/allocations/[id]', params: { id: allocation.id } })}
+              />
+            );
+          })}
+        </Animated.View>
+      ) : null}
+
+      <Animated.View entering={enter(6)} style={{ gap: 12 }}>
+        <SectionTitle title="Recent transactions" action="View all" onAction={() => router.navigate('/(tabs)/activity')} />
+        {recent.length ? (
+          <ListCard>
+            {recent.map((item, index) => (
+              <HistoryRow key={item.ref} item={item} now={now} last={index === recent.length - 1} onPress={() => router.push({ pathname: '/transactions/[ref]', params: { ref: item.ref } })} />
+            ))}
+          </ListCard>
+        ) : (
+          <EmptyState doodle="receipt" title="Nothing yet" body="Deposits, allocations, releases and fees will appear here, each with its own reference." />
+        )}
+      </Animated.View>
+    </ScreenShell>
   );
 }

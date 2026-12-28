@@ -30,6 +30,11 @@ export type BankAccount = {
   createdAt: string;
 };
 
+/**
+ * A pocket: a named purpose (Feeding, Wifi, Rent) that money is allocated into from the user's Pouch.
+ * The type keeps its original name, `Pouch`, so ids and routes stay stable; in the product, "Pouch" is the
+ * user's single funded balance (see `MAIN_POUCH_ID` in ledger.ts) and these are its pockets.
+ */
 export type Pouch = {
   id: string;
   userId: string;
@@ -41,10 +46,10 @@ export type Pouch = {
 export type DepositMethod = 'bank_transfer' | 'card';
 export type DepositStatus = 'pending' | 'confirmed' | 'failed';
 
+/** A deposit always funds the user's Pouch. It can never target a pocket directly. */
 export type Deposit = {
   id: string;
   ref: string;
-  pouchId: string;
   amountKobo: number;
   method: DepositMethod;
   providerReference: string;
@@ -126,9 +131,12 @@ export type RefundRequest = {
 
 export type LedgerLine = { account: string; amountKobo: number };
 
-export type TransactionKind = 'DEPOSIT' | 'RESERVATION' | 'FEE' | 'PAYOUT' | 'PAYOUT_REVERSAL' | 'REFUND' | 'REVERSAL' | 'ADJUSTMENT';
+export type TransactionKind = 'DEPOSIT' | 'POCKET_FUNDING' | 'RESERVATION' | 'FEE' | 'PAYOUT' | 'PAYOUT_REVERSAL' | 'REFUND' | 'REVERSAL' | 'ADJUSTMENT';
 
-/** A balanced group of ledger lines. The sum of `lines` is always zero. */
+/**
+ * A balanced group of ledger lines. The sum of `lines` is always zero.
+ * `pouchId` is the pocket the entry belongs to, or `MAIN_POUCH_ID` for entries on the Pouch itself.
+ */
 export type Transaction = {
   ref: string;
   kind: TransactionKind;
@@ -141,6 +149,7 @@ export type Transaction = {
 
 export type NotificationType =
   | 'deposit'
+  | 'pocket_funding'
   | 'schedule'
   | 'upcoming_release'
   | 'payout'

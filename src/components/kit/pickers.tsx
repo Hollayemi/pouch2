@@ -2,7 +2,8 @@ import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Landmark, Searc
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { dateKeyParts, formatKeyLong, formatTimeKey12, isWeekendKey, weekdayOfKey } from '../../domain/lagos';
-import { NIGERIAN_BANKS, type Bank } from '../../domain/providers';
+import type { Bank } from '../../domain/providers';
+import { useListBanksQuery } from '../../redux/slices/bankApi';
 import { SheetModal } from './kit';
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -190,7 +191,8 @@ export function TimeField({ label, value, onChange, hint, error }: { label: stri
 export function BankField({ label, value, onChange }: { label: string; value: Bank | null; onChange: (bank: Bank) => void }) {
   const [visible, setVisible] = useState(false);
   const [query, setQuery] = useState('');
-  const list = NIGERIAN_BANKS.filter((bank) => bank.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const { data } = useListBanksQuery();
+  const list = (data?.data.banks ?? []).filter((bank) => bank.name.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
     <>

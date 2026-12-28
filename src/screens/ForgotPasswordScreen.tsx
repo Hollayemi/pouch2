@@ -6,6 +6,8 @@ import { AuthShell } from '../components/glass/AuthShell';
 import { GradientButton } from '../components/glass/Buttons';
 import { GlassField } from '../components/glass/GlassField';
 import { GlassSurface } from '../components/glass/GlassSurface';
+import { getErrorMessage } from '@/redux/config/errors';
+import { useForgotPasswordMutation } from '@/redux/slices/authApi';
 import { night } from '../theme/colors';
 
 type ForgotPasswordScreenProps = {
@@ -18,9 +20,17 @@ export function ForgotPasswordScreen({ onBack }: ForgotPasswordScreenProps) {
   const [email, setEmail] = useState('');
   const [sentTo, setSentTo] = useState<string | null>(null);
 
-  const valid = isEmail(email);
-  const send = () => {
-    if (valid) setSentTo(email.trim());
+  const [forgotPassword, { isLoading, error }] = useForgotPasswordMutation();
+
+  const valid = isEmail(email) && !isLoading;
+  const send = async () => {
+    if (!valid) return;
+    try {
+      const { data } = await forgotPassword({ email: email.trim() }).unwrap();
+      setSentTo(data.contact);
+    } catch {
+      // Shown below from the mutation's error.
+    }
   };
 
   return (
@@ -49,7 +59,8 @@ export function ForgotPasswordScreen({ onBack }: ForgotPasswordScreenProps) {
             returnKeyType="send"
             onSubmitEditing={send}
           />
-          <GradientButton label={sentTo ? 'Resend link' : 'Send reset link'} onPress={send} disabled={!valid} />
+          {error ? <Text className="text-[14px] text-[#FF9C9C]">{getErrorMessage(error)}</Text> : null}
+          <GradientButton label={isLoading ? 'Sending…' : sentTo ? 'Resend link' : 'Send reset link'} onPress={send} disabled={!valid} />
         </GlassSurface>
       </Animated.View>
 

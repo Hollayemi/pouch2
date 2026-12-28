@@ -5,6 +5,8 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { BlackButton } from '../components/glass/Buttons';
 import { GlassField } from '../components/glass/GlassField';
 import { LightAuthShell } from '@/components/home/LightAuthShell';
+import { getErrorMessage } from '@/redux/config/errors';
+import { useRegisterMutation } from '@/redux/slices/authApi';
 
 type SignUpScreenProps = {
   onBack?: () => void;
@@ -28,6 +30,7 @@ function passwordScore(value: string) {
 
 const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value.trim());
 
+
 export function SignUpScreen({ onBack, onDone, showLogin }: SignUpScreenProps) {
   const emailRef = useRef<TextInputInstance>(null);
   const phoneRef = useRef<TextInputInstance>(null);
@@ -41,11 +44,19 @@ export function SignUpScreen({ onBack, onDone, showLogin }: SignUpScreenProps) {
   const [hidden, setHidden] = useState(true);
   const [accepted, setAccepted] = useState(false);
 
+  const [register, { isLoading, error }] = useRegisterMutation();
   const score = passwordScore(password);
   const phoneDigits = phone.replace(/\D/g, '');
-  const valid = name.trim().length > 1 && isEmail(email) && phoneDigits.length >= 10 && score >= 1 && accepted;
-  const submit = () => {
-    if (valid) onDone({ fullName: name.trim(), email: email.trim(), phone: `+234 ${phoneDigits.replace(/^0/, '')}` });
+  const valid = name.trim().length > 1 && isEmail(email) && phoneDigits.length >= 10 && score >= 1 && accepted && !isLoading;
+  const submit = async () => {
+    if (!valid) return;
+    const details = { fullName: name.trim(), email: email.trim(), phone: `+234 ${phoneDigits.replace(/^0/, '')}` };
+    try {
+      await register({ ...details, password }).unwrap();
+      onDone(details);
+    } catch {
+      // Shown below from the mutation's error.
+    }
   };
 
   return (
@@ -167,7 +178,8 @@ export function SignUpScreen({ onBack, onDone, showLogin }: SignUpScreenProps) {
           </Text>
         </Pressable>
 
-        <BlackButton label="Continue" onPress={submit} disabled={!valid} />
+        {error ? <Text className="text-[14px] text-[#C62828]">{getErrorMessage(error)}</Text> : null}
+        <BlackButton label={isLoading ? 'Sending code…' : 'Continue'} onPress={submit} disabled={!valid} />
       </Animated.View>
 
       <View className="flex-1" />

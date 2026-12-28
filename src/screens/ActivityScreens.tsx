@@ -1,12 +1,14 @@
 import * as Clipboard from 'expo-clipboard';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { Check, Copy, FileClock } from 'lucide-react-native';
+import { Check, Copy } from 'lucide-react-native';
 import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { usePouchStore } from '../context/PouchStore';
+import { POLL_MS, useNow } from '../redux/hooks';
+import { useGetTransactionQuery, useListTransactionsQuery } from '../redux/slices/transactionsApi';
+import { MAIN_POUCH_ID } from '../domain/ledger';
 import { formatLagosDay, formatLagosFull, lagosParts } from '../domain/lagos';
-import { accountLabel, history, ledgerFor, type HistoryKind } from '../domain/selectors';
-import { Card, Chip, EmptyState, GlassHero, InfoNote, KeyValue, SectionTitle, StatusPill, tabular } from '../components/kit/kit';
+import { accountLabel, type HistoryKind } from '../domain/selectors';
+import { Card, Chip, EmptyState, GlassHero, InfoNote, KeyValue, QueryGate, SectionTitle, StatusPill, tabular } from '../components/kit/kit';
 import { HistoryRow } from '../components/kit/HistoryRow';
 import { ScreenShell } from '../components/kit/ScreenShell';
 import { HISTORY_STATUS } from '../lib/labels';
@@ -15,6 +17,7 @@ import { formatNaira } from '../utils/money';
 const FILTERS: Array<{ label: string; kinds: HistoryKind[] | null }> = [
   { label: 'All', kinds: null },
   { label: 'Deposits', kinds: ['deposit'] },
+  { label: 'To pockets', kinds: ['funding'] },
   { label: 'Releases', kinds: ['payout'] },
   { label: 'Fees', kinds: ['fee', 'reservation', 'reversal'] },
   { label: 'Refunds', kinds: ['refund'] },
@@ -23,15 +26,19 @@ const FILTERS: Array<{ label: string; kinds: HistoryKind[] | null }> = [
 /** FR-019: every deposit, fee, reservation, payout, refund and reversal, each traceable by its own reference. */
 export function ActivityScreen() {
   const router = useRouter();
-  const { state, now } = usePouchStore();
+  const now = useNow();
   const [filter, setFilter] = useState(0);
-  const items = history(state).filter((item) => !FILTERS[filter].kinds || FILTERS[filter].kinds!.includes(item.kind));
+  // One cached list; the filter chips narrow it on the device so switching is instant.
+  const { data, isLoading, error, refetch } = useListTransactionsQuery(undefined, { pollingInterval: POLL_MS });
+  const all = data?.data.items ?? [];
+  const items = all.filter((item) => !FILTERS[filter].kinds || FILTERS[filter].kinds!.includes(item.kind));
 
   const month = lagosParts(now);
-  const releasedThisMonth = state.releases
-    .filter((r) => r.status === 'SUCCESSFUL' && r.settledAt && lagosParts(Date.parse(r.settledAt)).month === month.month && lagosParts(Date.parse(r.settledAt)).year === month.year)
-    .reduce((t, r) => t + r.amountKobo, 0);
-  const pending = state.releases.filter((r) => r.status === 'PENDING_CONFIRMATION').reduce((t, r) => t + r.amountKobo, 0);
+  const payouts = all.filter((i) => i.kind === 'payout');
+  const releasedThisMonth = payouts
+    .filter((i) => i.status === 'completed' && lagosParts(Date.parse(i.at)).month === month.month && lagosParts(Date.parse(i.at)).year === month.year)
+    .reduce((t, i) => t + i.amountKobo, 0);
+  const pending = payouts.filter((i) => i.status === 'pending').reduce((t, i) => t + i.amountKobo, 0);
 
   const groups: Array<{ day: string; rows: typeof items }> = [];
   for (const item of items) {
@@ -56,8 +63,10 @@ export function ActivityScreen() {
       <View className="flex-row flex-wrap gap-2">
         {FILTERS.map((f, index) => <Chip key={f.label} label={f.label} selected={filter === index} onPress={() => setFilter(index)} />)}
       </View>
-      {groups.length === 0 ? (
-        <EmptyState icon={FileClock} title="Nothing here yet" body="Deposits, releases, fees and refunds will show up here as they happen." />
+      {!data ? (
+        <QueryGate loading={isLoading} error={error} onRetry={refetch} />
+      ) : groups.length === 0 ? (
+        <EmptyState doodle="receipt" title="Nothing here yet" body="Deposits, allocations, releases, fees and refunds will show up here as they happen." />
       ) : (
         groups.map((group) => (
           <View key={group.day} className="gap-2.5">
@@ -77,17 +86,18 @@ export function ActivityScreen() {
 export function TransactionDetailScreen() {
   const router = useRouter();
   const { ref } = useLocalSearchParams<{ ref: string }>();
-  const { state, now } = usePouchStore();
   const [copied, setCopied] = useState(false);
-  const item = history(state).find((h) => h.ref === ref);
-  if (!item) return <Redirect href="/(tabs)/activity" />;
-
-  const deposit = state.deposits.find((d) => d.ref === item.ref);
-  const release = state.releases.find((r) => r.payoutRef === item.ref);
-  const refund = state.refunds.find((r) => r.ref === item.ref);
-  const allocation = release && state.allocations.find((a) => a.id === release.allocationId);
-  const bank = allocation && state.bankAccounts.find((b) => b.id === allocation.destinationAccountId);
-  const lines = ledgerFor(state, item).flatMap((tx) => tx.lines.map((line) => ({ ...line, ref: tx.ref, memo: tx.memo })));
+  const query = useGetTransactionQuery(ref, { pollingInterval: POLL_MS });
+  const detail = query.data?.data;
+  if (!detail && (query.error as { status?: number } | undefined)?.status === 404) return <Redirect href="/(tabs)/activity" />;
+  if (!detail) {
+    return (
+      <ScreenShell title="Transaction" onBack={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/activity'))}>
+        <QueryGate loading={query.isLoading} error={query.error} onRetry={query.refetch} />
+      </ScreenShell>
+    );
+  }
+  const { item, deposit, release, refund, allocation, bank, lines } = detail;
   const status = HISTORY_STATUS[item.status];
   const label = status?.label ?? 'COMPLETED';
 
@@ -113,7 +123,7 @@ export function TransactionDetailScreen() {
       }
     >
       {item.status === 'pending' ? <InfoNote>Pending until the provider verifies it. It is not counted as {item.kind === 'payout' ? 'released' : 'received'} yet.</InfoNote> : null}
-      {release?.status === 'FAILED' ? <InfoNote tone="warn">{release.failureReason} Your money is safe in your Pouch and the release will be retried.</InfoNote> : null}
+      {release?.status === 'FAILED' ? <InfoNote tone="warn">{release.failureReason} Your money is safe in your pocket and the release will be retried.</InfoNote> : null}
       {item.status === 'review' ? <InfoNote tone="warn">Our team is checking this. Your money is safe and nothing will be sent twice.</InfoNote> : null}
 
       <Card padded={false}>
@@ -125,7 +135,7 @@ export function TransactionDetailScreen() {
               {copied ? <Check size={15} color="#0B8574" strokeWidth={3} /> : <Copy size={15} color="#0866CE" />}
             </Pressable>
           </View>
-          <KeyValue label="Pouch" value={item.pouchName} />
+          <KeyValue label={item.pouchId === MAIN_POUCH_ID ? 'Held in' : 'Pocket'} value={item.pouchName} />
           {deposit ? (
             <>
               <KeyValue label="Method" value={deposit.method === 'card' ? 'Debit card' : 'Bank transfer'} />

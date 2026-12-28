@@ -1,12 +1,14 @@
 import { Redirect, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
+import { useSession } from '@/redux/hooks';
 import { OnboardingScreen } from '@/screens/OnboardingScreen';
 import { hasCompletedOnboarding, markOnboardingCompleted } from '@/storage/onboarding';
 import { colors } from '@/theme/colors';
 
 export default function OnboardingRoute() {
   const router = useRouter();
+  const session = useSession();
   const [completed, setCompleted] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -41,7 +43,7 @@ export default function OnboardingRoute() {
     }
   };
 
-  if (completed === null) {
+  if (completed === null || session.isLoading) {
     return (
       <View className="flex-1 items-center justify-center gap-4 bg-night-950">
         <Text className="text-3xl font-extrabold text-white">Pouch</Text>
@@ -49,6 +51,9 @@ export default function OnboardingRoute() {
       </View>
     );
   }
+
+  // A stored session goes straight to the app.
+  if (session.isAuthenticated) return <Redirect href="/(tabs)" />;
 
   // Returning users skip the slides and land straight on log in.
   if (completed) return <Redirect href={{ pathname: '/auth', params: { mode: 'login' } }} />;
