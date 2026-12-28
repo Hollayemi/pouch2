@@ -4,12 +4,8 @@ import { isApiFailure, isApiSuccess, toApiError } from "./errors";
 import { mockAdapter } from "../mock/adapter";
 import type { ApiError, ApiSuccess } from "../types";
 
-/**
- * Set EXPO_PUBLIC_API_URL to the NestJS server (e.g. https://api.pouch.app) to use a real backend.
- * Leave it unset for demo mode: requests are answered on the device by the mock backend in ../mock,
- * which speaks the same paths and the same response envelope, so nothing above this file changes.
- */
-const BASE_URL = process.env.EXPO_PUBLIC_API_URL;
+
+const BASE_URL = process.env.EXPO_PUBLIC_API_URL // || "https://api.pouch.app";
 
 export const IS_MOCK_API = !BASE_URL;
 
